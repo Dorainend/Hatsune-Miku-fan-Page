@@ -1,0 +1,11 @@
+{
+  "title": "Hatsune Miku — фан-сообщество",
+  "description": "Неофициальный фан-сайт Hatsune Miku: новости, галерея, музыка, проекты, форум и события.",
+  "language": "ru",
+  "robots": {
+    "index": true
+  },
+  "icons": {
+    "icon": "./favicon.png"
+  }
+}
