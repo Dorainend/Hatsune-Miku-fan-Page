@@ -1,0 +1,2919 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]# AgentPlat packages this default favicon directly from source without LFS hydration.
+favicon.png -filter -diff -merge -text
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="star" clip-path="url(#clip0_0_11)">node_modules/
+dist/
+build/
+.cache/
+.env*
+.vite/
+vite.config.*.timestamp-*
+*.tsbuildinfo
+*-debug.log*
+logs/# Hatsune Miku — фан-сообщество
+
+Неофициальный некоммерческий фан-сайт на React + TypeScript + Vite.
+
+## Запуск на компьютере
+
+Нужны Node.js 22 и pnpm 10.
+
+```bash
+pnpm install
+pnpm dev
+```
+
+## Сборка проекта
+
+```bash
+pnpm install
+pnpm build
+pnpm preview
+```
+
+Готовая версия сайта появится в папке `dist`.
+
+## Публикация на GitHub Pages
+
+1. Создайте на GitHub **Public repository**.
+2. Загрузите в репозиторий все файлы и папки этого проекта (не загружайте `node_modules`).
+3. Убедитесь, что основная ветка называется `main`.
+4. Откройте **Settings → Pages**.
+5. В разделе **Build and deployment** выберите **GitHub Actions**.
+6. Откройте вкладку **Actions** и дождитесь завершения workflow `Deploy to GitHub Pages`.
+7. После успешного запуска адрес сайта появится в **Settings → Pages**.
+
+При каждом следующем push в `main` сайт будет автоматически пересобираться и публиковаться.
+
+## Важно о демо-функциях
+
+Часть интерактивности работает локально в браузере: избранное, отметки участия, вступление в сообщество и темы форума сохраняются в `localStorage` этого браузера. Это демонстрационный фан-сайт: серверной регистрации, общей базы данных, реальной отправки сообщений и потокового аудио в проекте нет. Контент новостей, событий и программных разделов является демонстрационным.
+
+Hatsune Miku is a trademark of Crypton Future Media, INC. This is an unofficial, non-commercial fan project.
+
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "strict": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src", "vite.config.ts"]
+}
+
+import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import siteConfiguration from './.figma/make/site.json'
+
+
+// Vite config — https://vitejs.dev/config/
+export default defineConfig(({ mode }) => {
+  // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
+  const emitSourcemaps = mode === 'development'
+
+  return {
+    // Relative asset paths make the build work on GitHub Pages project URLs.
+    base: './',
+    build: {
+      sourcemap: emitSourcemaps ? 'inline' : false,
+      minify: !emitSourcemaps,
+    },
+    plugins: [
+react(),
+      tailwindcss(),
+      figmaSiteConfiguration(siteConfiguration),
+      figmaPublicDirSync(),
+      figmaErrorOverlayReplay(),
+      figmaMissedUpdateReload(),
+      figmaModuleLoadRetry(),
+      figmaDependencyInstallReload(),
+      figmaReactRefreshBoundaryFallback(),
+      figmaMakeKitPlugin({ storiesGlob: '/src/**/*.stories.{ts,tsx,js,jsx}' }),
+      figmaLinkedPackageSourcemaps(),
+    ],
+    resolve: {
+      alias: {
+        '@': path.resolve(__dirname, './src'),
+      },
+    },
+    server: {
+      host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
+      port: parseInt(process.env.PORT || '8443'),
+      strictPort: true,
+      // Tool files are separate from application source and must not trigger preview updates.
+      watch: {
+        ignored: ['**/.figma/**'],
+      },
+    },
+    preview: {
+      host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
+      port: parseInt(process.env.PORT || '8443'),
+    },
+  }
+})
+
+type FigmaSiteConfiguration = {
+  title?: string
+  description?: string
+  language?: string
+  robots?: {
+    index?: boolean
+  }
+  icons?: {
+    icon?: string
+  }
+  openGraph?: {
+    image?: string
+  }
+  analytics?: {
+    googleAnalyticsId?: string
+  }
+  customScripts?: {
+    headStart?: string
+    headEnd?: string
+    bodyStart?: string
+    bodyEnd?: string
+  }
+  accessibility?: {
+    addBypassLinks?: boolean
+  }
+}
+
+/** Applies /.figma/make/site.json to the generated document shell. */
+function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
+  function sanitizeHtmlValue(value: string | undefined): string {
+    return value?.replace(/[^a-zA-Z0-9_-]/g, '') || ''
+  }
+  function escapeHtmlText(value: string): string {
+    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  }
+  function replaceHtmlCommentSlot(html: string, slotName: string, content: string): string {
+    return html.replace(`<!-- ${slotName} -->`, content)
+  }
+
+  const title = config.title ?? "Figma Make App"
+  const description = config.description ?? ''
+  // Imported HTML keeps its own favicon. New Makes use PNG because Google Search does not
+  // support SVG favicons, even though browsers do.
+  const favicon = config.icons?.icon ?? '/favicon.png'
+  const socialImage = config.openGraph?.image ?? ''
+  const language = sanitizeHtmlValue(config.language) || 'en'
+  const googleAnalyticsId = sanitizeHtmlValue(config.analytics?.googleAnalyticsId)
+  const headStart = config.customScripts?.headStart ?? ''
+  const headEnd = config.customScripts?.headEnd ?? ''
+  const bodyStart = config.customScripts?.bodyStart ?? ''
+  const bodyEnd = config.customScripts?.bodyEnd ?? ''
+  const robotsTxt = config.robots?.index === false ? 'User-agent: *\nDisallow: /\n' : ''
+
+  return {
+    name: 'figma-site-configuration',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (!robotsTxt || req.url?.split('?')[0] !== '/robots.txt') return next()
+
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        res.end(robotsTxt)
+      })
+    },
+    generateBundle() {
+      if (!robotsTxt) return
+
+      this.emitFile({
+        type: 'asset',
+        fileName: 'robots.txt',
+        source: robotsTxt,
+      })
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        let result = html
+        result = replaceHtmlCommentSlot(result, 'figma:lang', language)
+        result = replaceHtmlCommentSlot(result, 'figma:title', escapeHtmlText(title))
+        result = replaceHtmlCommentSlot(result, 'figma:head-start', headStart)
+        result = replaceHtmlCommentSlot(result, 'figma:head-end', headEnd)
+        result = replaceHtmlCommentSlot(result, 'figma:body-start', bodyStart)
+        result = replaceHtmlCommentSlot(result, 'figma:body-end', bodyEnd)
+
+        const tags: HtmlTagDescriptor[] = []
+        if (description) {
+          tags.push({ tag: 'meta', attrs: { name: 'description', content: description }, injectTo: 'head' })
+        }
+        if (config.robots?.index === false) {
+          tags.push({ tag: 'meta', attrs: { name: 'robots', content: 'noindex, nofollow' }, injectTo: 'head' })
+        }
+        if (favicon) {
+          tags.push({ tag: 'link', attrs: { rel: 'icon', href: favicon }, injectTo: 'head' })
+        }
+        if (title) {
+          tags.push({ tag: 'meta', attrs: { property: 'og:title', content: title }, injectTo: 'head' })
+        }
+        if (description) {
+          tags.push({ tag: 'meta', attrs: { property: 'og:description', content: description }, injectTo: 'head' })
+        }
+        if (socialImage) {
+          tags.push(
+            { tag: 'meta', attrs: { property: 'og:image', content: socialImage }, injectTo: 'head' },
+            { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' }, injectTo: 'head' },
+            { tag: 'meta', attrs: { name: 'twitter:image', content: socialImage }, injectTo: 'head' },
+          )
+        }
+
+        if (googleAnalyticsId) {
+          tags.push(
+            {
+              tag: 'script',
+              attrs: {
+                async: true,
+                src: `https://www.googletagmanager.com/gtag/js?id=${googleAnalyticsId}`,
+              },
+              injectTo: 'head',
+            },
+            {
+              tag: 'script',
+              children: `
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', ${JSON.stringify(googleAnalyticsId)});
+`,
+              injectTo: 'head',
+            },
+          )
+        }
+
+        if (config.accessibility?.addBypassLinks) {
+          tags.push(
+            {
+              tag: 'style',
+              children: `
+  .figma-bypass-link {
+    position: fixed;
+    top: 8px;
+    left: 8px;
+    z-index: 2147483647;
+    transform: translateY(-150%);
+    border-radius: 6px;
+    background: #111827;
+    color: #fff;
+    padding: 8px 12px;
+    font: 600 14px/1.2 system-ui, sans-serif;
+    text-decoration: none;
+  }
+  .figma-bypass-link:focus {
+    transform: translateY(0);
+  }
+`,
+              injectTo: 'head',
+            },
+            {
+              tag: 'a',
+              attrs: { class: 'figma-bypass-link', href: '#root' },
+              children: 'Skip to content',
+              injectTo: 'body-prepend',
+            },
+          )
+        }
+
+        return {
+          html: result,
+          tags,
+        }
+      },
+    },
+  }
+}
+
+/**
+ * Replay the most recent build error to clients that connect after
+ * it was first broadcast. Vite buffers an error payload only while
+ * no clients are connected and clears the buffer on the first
+ * reconnect (see `bufferedMessage` in `createWebSocketServer`), so
+ * if the preview iframe reloads after Vite already delivered an
+ * error to a live socket, the new socket misses the payload and
+ * the overlay stays hidden even though the build is still broken.
+ * We intercept `ws.send` to remember the latest error and replay
+ * it on every new connection; the cache clears on a successful
+ * `update` or `full-reload` so a stale overlay can't survive a
+ * fixed build.
+ */
+function figmaErrorOverlayReplay(): Plugin {
+  return {
+    name: 'figma-error-overlay-replay',
+    apply: 'serve',
+    configureServer(server) {
+      let lastError: object | null = null
+
+      const origSend = server.ws.send.bind(server.ws) as (...args: any[]) => void
+      server.ws.send = ((...args: any[]) => {
+        const payload = args[0]
+        if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          const type = (payload as { type?: string }).type
+          if (type === 'error') {
+            lastError = payload as object
+          } else if (type === 'update' || type === 'full-reload') {
+            lastError = null
+          }
+        }
+        return origSend(...args)
+      }) as typeof server.ws.send
+
+      server.ws.on('connection', (socket) => {
+        if (lastError !== null) {
+          socket.send(JSON.stringify(lastError))
+        }
+      })
+    },
+  }
+}
+
+/**
+ * Reload a page whose source changed while it was still connecting to HMR or
+ * evaluating its module graph, whose optimized dependencies changed while
+ * loading, or whose dev server restarted while connecting.
+ * Vite only delivers an update to sockets that are already open, and its
+ * client only applies an update to modules whose `import.meta.hot.accept()`
+ * has already executed. A preview iframe that fetched its modules before an
+ * edit or dep-optimizer reload, but either opened its socket or finished
+ * evaluating its module graph (including static imports like react-dom) after
+ * Vite broadcast that update, keeps rendering stale or failed modules. Each
+ * served HTML page records when it was served; once DOMContentLoaded fires
+ * (after deferred module scripts have evaluated), the page reports that time,
+ * and the server reloads it if a watched file changed, Vite broadcast an
+ * update/full-reload (e.g. "optimized dependencies changed. reloading"), or
+ * the dev server restarted since then. If the HMR WebSocket failed to connect
+ * (e.g. during a dev-server restart), the client polls until the server is
+ * reachable and reloads.
+ */
+function figmaMissedUpdateReload(): Plugin {
+  const event = 'figma:missed-update-check'
+  const ackEvent = 'figma:missed-update-ack'
+  const servedAtGlobal = '__FIGMA_HTML_SERVED_AT__'
+  const moduleId = 'virtual:figma-missed-update-check'
+  const resolvedModuleId = '\0' + moduleId
+  let serverStartedAt = 0
+  let lastChangeAt = 0
+
+  return {
+    name: 'figma-missed-update-reload',
+    apply: 'serve',
+    configureServer(server) {
+      serverStartedAt = Date.now()
+      server.watcher.on('all', () => {
+        lastChangeAt = Date.now()
+      })
+      const trackBroadcast = (channel: { send: (...args: any[]) => void } | undefined) => {
+        if (!channel) return
+        const origSend = channel.send.bind(channel)
+        channel.send = (...args: any[]) => {
+          const payload = args[0]
+          if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+            const type = (payload as { type?: string }).type
+            if (type === 'update' || type === 'full-reload') {
+              lastChangeAt = Date.now()
+            }
+          }
+          return origSend(...args)
+        }
+      }
+      trackBroadcast(server.ws)
+      const clientHot = (server as { environments?: { client?: { hot?: { send: (...args: any[]) => void } } } })
+        .environments?.client?.hot
+      if (clientHot && clientHot !== server.ws) {
+        trackBroadcast(clientHot)
+      }
+      server.ws.on(event, (data: unknown, client) => {
+        const servedAt = (data as { servedAt?: unknown } | null)?.servedAt
+        if (typeof servedAt !== 'number') return
+        if (lastChangeAt >= servedAt || servedAt < serverStartedAt) {
+          client.send({ type: 'full-reload', path: '*' })
+        } else {
+          client.send(ackEvent, {})
+        }
+      })
+    },
+    resolveId(id) {
+      return id === moduleId ? resolvedModuleId : undefined
+    },
+    load(id) {
+      if (id !== resolvedModuleId) return undefined
+      // Wait for DOMContentLoaded so deferred module scripts (App.tsx and its
+      // static imports) have evaluated and registered import.meta.hot.accept()
+      // before checking for missed edits. Parser-inserted type="module" scripts
+      // run while document.readyState is already 'interactive' (before
+      // DOMContentLoaded), so only treat 'complete' as already loaded, and
+      // listen to 'load' as a fallback if DOMContentLoaded already fired.
+      // Vite's client queues this message if the HMR socket is not open yet.
+      // If Vite's HMR WebSocket gave up connecting (e.g. during a dev-server
+      // restart), hot.send() throws or the server never acknowledges; poll
+      // until the server responds OK and reload, bounded by sessionStorage so
+      // a persistently blocked HMR WebSocket cannot cause an infinite reload
+      // loop.
+      return `const servedAt = window[${JSON.stringify(servedAtGlobal)}]
+if (import.meta.hot && typeof servedAt === 'number') {
+  const hot = import.meta.hot
+  const reloadStateKey = '__figma_missed_update_reload__'
+  const maxReloads = 3
+  const cooldownMs = 60_000
+  const fetchTimeoutMs = 5_000
+  let settled = false
+  let reloading = false
+  let fallbackTimer = 0
+  let pollTimer = 0
+  const clearTimers = () => {
+    if (fallbackTimer) {
+      clearTimeout(fallbackTimer)
+      fallbackTimer = 0
+    }
+    if (pollTimer) {
+      clearTimeout(pollTimer)
+      pollTimer = 0
+    }
+  }
+  const settle = () => {
+    settled = true
+    clearTimers()
+  }
+  const clearReloadState = () => {
+    try {
+      sessionStorage.removeItem(reloadStateKey)
+    } catch {}
+  }
+  const readReloadCount = () => {
+    let raw
+    try {
+      raw = sessionStorage.getItem(reloadStateKey)
+    } catch {
+      return null
+    }
+    if (!raw) return 0
+    try {
+      const parsed = JSON.parse(raw)
+      const count = Number.isFinite(parsed?.count) && parsed.count >= 0 ? parsed.count : 0
+      const lastAt = Number.isFinite(parsed?.lastAt) ? parsed.lastAt : 0
+      return Date.now() - lastAt >= cooldownMs ? 0 : count
+    } catch {
+      return 0
+    }
+  }
+  const recordReload = (count) => {
+    try {
+      sessionStorage.setItem(reloadStateKey, JSON.stringify({ count: count + 1, lastAt: Date.now() }))
+      return true
+    } catch {
+      return false
+    }
+  }
+  const reloadWhenReachable = () => {
+    if (settled || reloading) return
+    reloading = true
+    clearTimers()
+    const reloadCount = readReloadCount()
+    if (reloadCount === null || reloadCount >= maxReloads) {
+      settle()
+      return
+    }
+    const backoffMs = reloadCount === 0 ? 0 : Math.min(2_000 * 2 ** (reloadCount - 1), 16_000)
+    let attempts = 0
+    const poll = () => {
+      if (settled || attempts >= 30) return
+      attempts += 1
+      const init = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? { cache: 'no-store', signal: AbortSignal.timeout(fetchTimeoutMs) }
+        : { cache: 'no-store' }
+      fetch(location.href, init)
+        .then((res) => {
+          if (settled) return
+          if (res.ok) {
+            if (recordReload(reloadCount)) {
+              settle()
+              location.reload()
+            } else {
+              settle()
+            }
+          } else {
+            pollTimer = setTimeout(poll, 1_000)
+          }
+        })
+        .catch(() => {
+          if (!settled) {
+            pollTimer = setTimeout(poll, 1_000)
+          }
+        })
+    }
+    if (backoffMs > 0) {
+      pollTimer = setTimeout(poll, backoffMs)
+    } else {
+      poll()
+    }
+  }
+  hot.on(${JSON.stringify(ackEvent)}, () => {
+    clearReloadState()
+    settle()
+  })
+  hot.on('vite:beforeFullReload', settle)
+  const send = () => {
+    if (settled) return
+    try {
+      hot.send(${JSON.stringify(event)}, { servedAt })
+    } catch {
+      reloadWhenReachable()
+      return
+    }
+    fallbackTimer = setTimeout(reloadWhenReachable, 3_000)
+  }
+  if (document.readyState === 'complete') {
+    send()
+  } else {
+    const onReady = () => {
+      document.removeEventListener('DOMContentLoaded', onReady)
+      window.removeEventListener('load', onReady)
+      send()
+    }
+    document.addEventListener('DOMContentLoaded', onReady, { once: true })
+    window.addEventListener('load', onReady, { once: true })
+  }
+}
+`
+    },
+    transformIndexHtml: {
+      // Run before Vite's own HTML transform so it serves the inline module.
+      order: 'pre',
+      handler() {
+        return [
+          {
+            tag: 'script',
+            children: `window[${JSON.stringify(servedAtGlobal)}] = ${Date.now()}`,
+            injectTo: 'head-prepend',
+          },
+          {
+            tag: 'script',
+            attrs: { type: 'module' },
+            children: `import ${JSON.stringify(moduleId)}`,
+            injectTo: 'head',
+          },
+        ]
+      },
+    },
+  }
+}
+
+/**
+ * Reload when a module that previously defined a React Refresh boundary stops
+ * defining one. This happens when an agent moves a component into a new file
+ * and replaces the old module with a re-export:
+ *
+ *   export { default } from './app/App'
+ *
+ * Vite otherwise accepts the update using the previous module's HMR boundary,
+ * but the re-export-only transform no longer registers a replacement for the
+ * mounted component family. React reports a successful refresh while leaving
+ * the old tree mounted until the page is reloaded.
+ */
+function figmaReactRefreshBoundaryFallback(): Plugin {
+  type ModuleNode = import('vite').ModuleNode
+  const hadRefreshBoundary = new Map<string, boolean>()
+  const lostRefreshBoundaries = new Set<string>()
+  let sendFullReload: (() => void) | null = null
+
+  return {
+    name: 'figma-react-refresh-boundary-fallback',
+    apply: 'serve',
+    enforce: 'post',
+    configureServer(server) {
+      sendFullReload = () => server.ws.send({ type: 'full-reload', path: '*' })
+    },
+    handleHotUpdate({ modules, server, timestamp }) {
+      if (lostRefreshBoundaries.size === 0) return
+
+      const visited = new Set<ModuleNode>()
+      const pending = [...modules]
+      while (pending.length > 0) {
+        const current = pending.pop()
+        if (!current || visited.has(current)) continue
+        visited.add(current)
+
+        const moduleId = current.id?.split('?')[0]
+        if (moduleId && lostRefreshBoundaries.has(moduleId)) {
+          const invalidated = new Set<ModuleNode>()
+          for (const updatedModule of modules) {
+            server.moduleGraph.invalidateModule(updatedModule, invalidated, timestamp, true)
+          }
+          sendFullReload?.()
+          return []
+        }
+
+        pending.push(...current.importers)
+      }
+    },
+    transform(code, id) {
+      if (!/\.[jt]sx?(?:\?|$)/.test(id) || id.includes('/node_modules/')) return null
+
+      const moduleId = id.split('?')[0] ?? id
+      const hasRefreshBoundary = code.includes('registerExportsForReactRefresh')
+      const previousHadRefreshBoundary = hadRefreshBoundary.get(moduleId)
+      hadRefreshBoundary.set(moduleId, hasRefreshBoundary)
+
+      if (hasRefreshBoundary) lostRefreshBoundaries.delete(moduleId)
+      if (previousHadRefreshBoundary && !hasRefreshBoundary) {
+        lostRefreshBoundaries.add(moduleId)
+        queueMicrotask(() => sendFullReload?.())
+      }
+
+      return null
+    },
+  }
+}
+
+/**
+ * Serves a blank render-target page at /.figma/make/kit.html that
+ * the Figma preview script drives directly. The page exposes a
+ * registry of every file matching `storiesGlob` on
+ * window.__FIGMA__.stories so the design surface can dynamically
+ * import + mount each entry into its own grid view.
+ *
+ * Dev-only: `apply: 'serve'` gates the plugin to `vite dev`. Prod
+ * builds (`vite build`) skip it entirely so the route doesn't leak
+ * into shipped bundles.
+ */
+function figmaMakeKitPlugin(options: { storiesGlob: string | string[] }): Plugin {
+  const storiesGlob = Array.isArray(options.storiesGlob) ? options.storiesGlob : [options.storiesGlob]
+  const ROUTE = '/.figma/make/kit.html'
+  const VIRTUAL_ID = 'virtual:figma-stories'
+  const RESOLVED_ID = '\0' + VIRTUAL_ID
+  const STORIES_MODULE = `export const stories = import.meta.glob(${JSON.stringify(storiesGlob)})`
+  const HTML_BOOTSTRAP = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+</head>
+<body>
+<div id="figma-make-kit-root"></div>
+<script type="module">
+  import { stories } from 'virtual:figma-stories'
+  window.__FIGMA__ = Object.assign(window.__FIGMA__ ?? {}, { stories })
+  window.dispatchEvent(new CustomEvent('figma.ready'))
+</script>
+</body>
+</html>`
+
+  return {
+    name: 'figma-make-kit',
+    apply: 'serve',
+    resolveId(id) {
+      if (id === VIRTUAL_ID) return RESOLVED_ID
+      return null
+    },
+    load(id) {
+      if (id !== RESOLVED_ID) return null
+      return STORIES_MODULE
+    },
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const url = req.url || ''
+        if (url.split('?')[0] !== ROUTE) return next()
+
+        try {
+          res.setHeader('Content-Type', 'text/html')
+          res.end(await server.transformIndexHtml(url, HTML_BOOTSTRAP))
+        } catch (err) {
+          next(err as Error)
+        }
+      })
+    },
+  }
+}
+
+/**
+ * Reports the sources of dependencies linked from outside node_modules (pnpm
+ * or npm workspaces, `file:`, `link:`) under `node_modules/<name>/`, the way
+ * installed packages appear in sourcemaps. Vite otherwise reports their real
+ * path, such as `libraries/<name>/`.
+ */
+function figmaLinkedPackageSourcemaps(): Plugin {
+  const packageJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'))
+  const linkedPackages = Object.keys({ ...packageJson.dependencies, ...packageJson.devDependencies }).flatMap((name) => {
+    const installedDir = path.resolve(__dirname, 'node_modules', name)
+    try {
+      const realDir = fs.realpathSync(installedDir)
+      return realDir.split(path.sep).includes('node_modules') ? [] : [{ installedDir, realDir }]
+    } catch {
+      return []
+    }
+  })
+  const sourceMappingUrl = /\/\/# sourceMappingURL=(\S+)\s*$/
+
+  function installedPath(file: string) {
+    const linked = linkedPackages.find(({ realDir }) => file.startsWith(realDir + path.sep))
+    return linked && path.join(linked.installedDir, path.relative(linked.realDir, file))
+  }
+  function readSourceMap(file: string, code: string) {
+    const url = sourceMappingUrl.exec(code)?.[1]
+    try {
+      if (url?.startsWith('data:')) {
+        return { map: JSON.parse(Buffer.from(url.split(',')[1], 'base64').toString()), mapDir: path.dirname(file) }
+      }
+      if (url) {
+        const mapFile = path.resolve(path.dirname(file), url)
+        return { map: JSON.parse(fs.readFileSync(mapFile, 'utf8')), mapDir: path.dirname(mapFile) }
+      }
+    } catch {}
+    // Without a usable input map, map every line to itself.
+    const mappings = code.split('\n').map((_, i) => (i ? 'AACA' : 'AAAA'))
+    const map = { version: 3, sources: [file], sourcesContent: [code], names: [], mappings: mappings.join(';') }
+    return { map, mapDir: path.dirname(file) }
+  }
+
+  return {
+    name: 'figma-linked-package-sourcemaps',
+    enforce: 'pre',
+    load(id) {
+      // Leave queried imports such as ?raw and ?url to Vite's own loaders.
+      if (id.includes('?') || !/\.[cm]?[jt]sx?$/.test(id) || !installedPath(id)) return null
+
+      const code = fs.readFileSync(id, 'utf8')
+      const { map, mapDir } = readSourceMap(id, code)
+      const sourceRoot = path.resolve(mapDir, map.sourceRoot ?? '')
+      map.sources = map.sources.map((source: string) => {
+        const original = path.resolve(sourceRoot, source)
+        return installedPath(original) ?? original
+      })
+      delete map.sourceRoot
+      return { code: code.replace(sourceMappingUrl, ''), map }
+    },
+  }
+}
+
+/**
+ * Reconciles files newly written into `public/` subdirectories when chokidar/inotify
+ * misses an `add` event during rapid `mkdir && cp` sequences. Without this, Vite's
+ * in-memory `publicFiles` index omits the file and falls through to SPA `index.html`.
+ */
+function figmaPublicDirSync(): Plugin {
+  return {
+    name: 'figma-public-dir-sync',
+    apply: 'serve',
+    configureServer(server) {
+      const publicDir = server.config.publicDir
+      if (!publicDir) return
+      const resolvedPublicDir = path.resolve(publicDir)
+      const base = server.config.base || '/'
+      const seenFiles = new Set<string>()
+      const inFlightSyncs = new Map<string, Promise<void>>()
+
+      function seedExisting(dir: string) {
+        try {
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name)
+            if (entry.isDirectory()) {
+              seedExisting(full)
+            } else if (entry.isFile()) {
+              seenFiles.add(full)
+            }
+          }
+        } catch {}
+      }
+      seedExisting(resolvedPublicDir)
+
+      const onAdd = (file: string) => {
+        const resolved = path.resolve(file)
+        if (resolved.startsWith(resolvedPublicDir + path.sep)) {
+          seenFiles.add(resolved)
+        }
+      }
+      server.watcher.on('add', onAdd)
+      server.watcher.on('unlink', (file: string) => {
+        seenFiles.delete(path.resolve(file))
+      })
+
+      server.middlewares.use(async (req, _res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+        const rawUrl = req.url?.split('?')[0]
+        if (!rawUrl || !rawUrl.startsWith(base)) return next()
+        let relPath: string
+        try {
+          relPath = decodeURIComponent(rawUrl.slice(base.length))
+        } catch {
+          return next()
+        }
+        if (!relPath || relPath.endsWith('/')) return next()
+        const candidate = path.resolve(resolvedPublicDir, relPath)
+        if (!candidate.startsWith(resolvedPublicDir + path.sep)) return next()
+        if (seenFiles.has(candidate)) return next()
+
+        try {
+          if (fs.statSync(candidate).isFile()) {
+            let sync = inFlightSyncs.get(candidate)
+            if (!sync) {
+              // Invoke watcher `add` listeners directly and await their promises so
+              // Vite's async onFileAddUnlink finishes updating publicFiles before
+              // servePublicMiddleware runs, and only cache in seenFiles afterward.
+              const listeners = server.watcher
+                .listeners('add')
+                .filter((fn) => fn !== onAdd)
+              sync = Promise.allSettled(
+                listeners.map((fn) =>
+                  (fn as (file: string) => unknown)(candidate),
+                ),
+              )
+                .then(() => {
+                  seenFiles.add(candidate)
+                })
+                .finally(() => {
+                  inFlightSyncs.delete(candidate)
+                })
+              inFlightSyncs.set(candidate, sync)
+            }
+            await sync
+          }
+        } catch {}
+        next()
+      })
+    },
+  }
+}
+
+/**
+ * Reload the dev preview once a same-origin `<script type="module">` fails to
+ * load (for example after a transient proxy 500/503 on `/@react-refresh` or
+ * `/index.html?html-proxy`), which otherwise leaves `<div id="root"></div>`
+ * permanently blank. Defers briefly so genuine Vite compile errors can mount
+ * `<vite-error-overlay>` instead of reloading, and caps retries via
+ * `sessionStorage`.
+ */
+function figmaModuleLoadRetry(): Plugin {
+  const storageKey = '__figma_module_load_retry__'
+  const maxRetries = 2
+  const delayMs = 500
+  const script = `(() => {
+  let timer = 0
+  let failed = false
+  const isSameOriginModuleScript = (target) => {
+    if (!target || target.tagName !== 'SCRIPT' || target.type !== 'module') return false
+    if (!target.src) return true
+    try {
+      return new URL(target.src, location.href).origin === location.origin
+    } catch {
+      return false
+    }
+  }
+  window.addEventListener('load', () => {
+    if (failed) return
+    try {
+      sessionStorage.removeItem(${JSON.stringify(storageKey)})
+    } catch {}
+  }, { once: true })
+  window.addEventListener('error', (event) => {
+    if (!isSameOriginModuleScript(event.target)) return
+    failed = true
+    if (timer) return
+    timer = setTimeout(() => {
+      timer = 0
+      if (document.querySelector('vite-error-overlay')) return
+      try {
+        const count = Number(sessionStorage.getItem(${JSON.stringify(storageKey)})) || 0
+        if (count >= ${maxRetries}) return
+        sessionStorage.setItem(${JSON.stringify(storageKey)}, String(count + 1))
+        location.reload()
+      } catch {}
+    }, ${delayMs})
+  }, true)
+})()`
+
+  return {
+    name: 'figma-module-load-retry',
+    apply: 'serve',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        const headMatch = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(html)
+        if (headMatch) {
+          const headOpenEnd = headMatch.index + headMatch[0].indexOf('>') + 1
+          const headContent = headMatch[1]
+          const tokenRe = /<!--[\s\S]*?-->|(<meta\b[^>]*\bcharset\s*=[^>]*>)/gi
+          let match: RegExpExecArray | null
+          while ((match = tokenRe.exec(headContent)) !== null) {
+            if (match[1]) {
+              const insertAt = headOpenEnd + match.index + match[0].length
+              return `${html.slice(0, insertAt)}\n    <script>${script}</script>${html.slice(insertAt)}`
+            }
+          }
+        }
+        return [
+          {
+            tag: 'script',
+            children: script,
+            injectTo: 'head-prepend',
+          },
+        ]
+      },
+    },
+  }
+}
+
+/**
+ * Restarts Vite when project dependencies finish installing or updating.
+ * Vite 8's native resolver caches negative package lookups when source files
+ * import a package before `pnpm add` / `pnpm install` completes, and atomically
+ * replacing `pnpm-lock.yaml` does not invalidate that cache — leaving
+ * `/src/App.tsx` stuck returning HTTP 500 forever until the dev server restarts.
+ *
+ * Only lockfile updates trigger a restart so editing `package.json` before
+ * package installation finishes linking `node_modules` cannot restart Vite
+ * prematurely and repopulate the negative import cache.
+ */
+function figmaDependencyInstallReload(): Plugin {
+  return {
+    name: 'figma-dependency-install-reload',
+    apply: 'serve',
+    configureServer(server) {
+      const rootDir = path.resolve(server.config.root)
+      const packageJsonPath = path.join(rootDir, 'package.json')
+      const lockFiles = new Set([
+        path.join(rootDir, 'pnpm-lock.yaml'),
+        path.join(rootDir, 'package-lock.json'),
+        path.join(rootDir, 'yarn.lock'),
+        path.join(rootDir, 'bun.lock'),
+        path.join(rootDir, 'bun.lockb'),
+      ])
+
+      function readDepsFingerprint(): string | null {
+        try {
+          const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as Record<string, unknown>
+          return JSON.stringify({
+            dependencies: pkg.dependencies ?? null,
+            devDependencies: pkg.devDependencies ?? null,
+            optionalDependencies: pkg.optionalDependencies ?? null,
+            peerDependencies: pkg.peerDependencies ?? null,
+          })
+        } catch {
+          return null
+        }
+      }
+
+      function readLockfileContents(file: string): string | null {
+        try {
+          return fs.readFileSync(file, 'base64')
+        } catch {
+          return null
+        }
+      }
+
+      let lastDepsFingerprint = readDepsFingerprint()
+      const lastLockfileContents = new Map<string, string | null>()
+      for (const lockFile of lockFiles) {
+        lastLockfileContents.set(lockFile, readLockfileContents(lockFile))
+      }
+      let hasResolveError = false
+      let closed = false
+      let restarting = false
+      let restartTimer: ReturnType<typeof setTimeout> | null = null
+
+      const trackErrors = (channel: { send: (...args: any[]) => void } | undefined) => {
+        if (!channel) return
+        const origSend = channel.send.bind(channel)
+        channel.send = (...args: any[]) => {
+          const payload = args[0]
+          if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+            const typed = payload as { type?: string; err?: { message?: string } }
+            if (
+              typed.type === 'error' &&
+              typeof typed.err?.message === 'string' &&
+              typed.err.message.includes('Failed to resolve import')
+            ) {
+              hasResolveError = true
+            }
+          }
+          return origSend(...args)
+        }
+      }
+      trackErrors(server.ws)
+      const clientHot = (server as { environments?: { client?: { hot?: { send: (...args: any[]) => void } } } })
+        .environments?.client?.hot
+      if (clientHot && clientHot !== server.ws) {
+        trackErrors(clientHot)
+      }
+
+      server.httpServer?.once('close', () => {
+        closed = true
+        if (restartTimer) {
+          clearTimeout(restartTimer)
+          restartTimer = null
+        }
+      })
+
+      server.watcher.on('all', (event, file) => {
+        if (closed || (event !== 'add' && event !== 'change')) return
+        const resolved = path.resolve(file)
+        if (!lockFiles.has(resolved)) return
+
+        const nextFingerprint = readDepsFingerprint()
+        const depsChanged = nextFingerprint !== null && nextFingerprint !== lastDepsFingerprint
+        const nextLockfileContents = readLockfileContents(resolved)
+        const lockfileChanged =
+          nextLockfileContents !== null && nextLockfileContents !== lastLockfileContents.get(resolved)
+        if (!depsChanged && !lockfileChanged && !hasResolveError) return
+
+        if (restartTimer) clearTimeout(restartTimer)
+        restartTimer = setTimeout(() => {
+          restartTimer = null
+          if (closed || restarting) return
+          restarting = true
+          void server
+            .restart()
+            .then(
+              () => {
+                const latestDeps = readDepsFingerprint()
+                if (latestDeps !== null) {
+                  lastDepsFingerprint = latestDeps
+                }
+                lastLockfileContents.set(resolved, readLockfileContents(resolved))
+                hasResolveError = false
+              },
+              (err) => {
+                server.config.logger?.error(
+                  `[figma-dependency-install-reload] Failed to restart Vite: ${err instanceof Error ? err.message : String(err)}`,
+                  { error: err instanceof Error ? err : undefined },
+                )
+              },
+            )
+            .finally(() => {
+              restarting = false
+            })
+        }, 150)
+      })
+    },
+  }
+}
+
+<!doctype html>
+<html lang="ru">
+  <head>
+    <!-- figma:head-start -->
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hatsune Miku — фан-сообщество</title>
+    <!-- figma:head-end -->
+  </head>
+  <body>
+    <!-- figma:body-start -->
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <!-- figma:body-end -->
+  </body>
+</html>
+
+{
+  "name": "figma-make-app",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "format": "oxfmt"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "tailwindcss": "^4.0.0",
+    "@tailwindcss/vite": "^4.0.0",
+    "oxfmt": "^0.76.0",
+    "typescript": "^5.7.0",
+    "vite": "^8.1.7"
+  }
+}
+
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      react:
+        specifier: ^19.0.0
+        version: 19.2.4
+      react-dom:
+        specifier: ^19.0.0
+        version: 19.2.4(react@19.2.4)
+    devDependencies:
+      '@tailwindcss/vite':
+        specifier: ^4.0.0
+        version: 4.2.2(vite@8.1.7(@types/node@22.19.17)(jiti@2.6.1))
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.17
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.2.14
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.2.3(@types/react@19.2.14)
+      '@vitejs/plugin-react':
+        specifier: ^6.0.0
+        version: 6.0.1(vite@8.1.7(@types/node@22.19.17)(jiti@2.6.1))
+      oxfmt:
+        specifier: ^0.76.0
+        version: 0.76.0
+      tailwindcss:
+        specifier: ^4.0.0
+        version: 4.2.2
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vite:
+        specifier: ^8.1.7
+        version: 8.1.7(@types/node@22.19.17)(jiti@2.6.1)
+
+packages:
+
+  '@emnapi/core@1.11.1':
+    resolution: {integrity: sha512-RSvbQmHzdKzNsLYa/wHrbc3KN4sYLKAdPZxqiM2HATqv/SBk2/ENSHpvXGaLOMcsAyz0poEGqkmmKYG3OWiJEQ==}
+
+  '@emnapi/runtime@1.11.1':
+    resolution: {integrity: sha512-vgj7R3y3Wgx24IQaGPA/R6YFXLHVMOZ0uVEyIQPaWs+rd1AzfEMXlAC22FYwO1XkKR6NPsq7mUandH8oIRdZFw==}
+
+  '@emnapi/wasi-threads@1.2.2':
+    resolution: {integrity: sha512-c95qOXkHdydNKhscBTebqEC1CVAZpyqOfVfBzQ1qgzyl3gfeldUjIggDbIZgDKsHLgnsM+igH7TJ/eAasaVuMA==}
+
+  '@jridgewell/gen-mapping@0.3.13':
+    resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
+
+  '@jridgewell/remapping@2.3.5':
+    resolution: {integrity: sha512-LI9u/+laYG4Ds1TDKSJW2YPrIlcVYOwi2fUC6xB43lueCjgxV4lffOCZCtYFiH6TNOX+tQKXx97T4IKHbhyHEQ==}
+
+  '@jridgewell/resolve-uri@3.1.2':
+    resolution: {integrity: sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw==}
+    engines: {node: '>=6.0.0'}
+
+  '@jridgewell/sourcemap-codec@1.5.5':
+    resolution: {integrity: sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og==}
+
+  '@jridgewell/trace-mapping@0.3.31':
+    resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@napi-rs/wasm-runtime@1.1.6':
+    resolution: {integrity: sha512-ZLv/JdUfkvOy9eCnnBaGfiO+XimbjebAeO+MRQqD/B+FR1tnRN0tpKSJHRbE8sFfS6aqsXZ67TQjfwfsxULVbg==}
+    peerDependencies:
+      '@emnapi/core': ^1.7.1
+      '@emnapi/runtime': ^1.7.1
+
+  '@oxc-project/types@0.139.0':
+    resolution: {integrity: sha512-r9gHphtCs+1M7J0pw6Sn/hh/Wpa/iQrOOkrNAlVLF/gHq+/CJmHIWKKUUhdWjcD6CIa8idarspCsASiXCXvFUw==}
+
+  '@oxfmt/binding-android-arm-eabi@0.76.0':
+    resolution: {integrity: sha512-z8x4kittQLPsrJWmfoIJyYqs2gNwceGShoUqAJdFRPw3K4kkkKCFHh3Cr4NFRvZb7DPfDS3+JfBjSm3OIyQaJQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm]
+    os: [android]
+
+  '@oxfmt/binding-android-arm64@0.76.0':
+    resolution: {integrity: sha512-Zj9fEQhQSKGj8ZTB+X4q4ho4545xWf7qsvJpwREWnBz5BATEFYtStKRgiwYOZvxQ7ORlBEgSj7pmDzuljfV1mQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [android]
+
+  '@oxfmt/binding-darwin-arm64@0.76.0':
+    resolution: {integrity: sha512-jZy8GpUXaWpic5JPMAvLmaBz95Sx0naZl6hptBPLOMiYmZYiME7jAt6pv8o/tjQqPNWKb+7jKzZhrYx6UqM5MQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@oxfmt/binding-darwin-x64@0.76.0':
+    resolution: {integrity: sha512-U59+a9lVpoRp9enRhTE9GssL3qB1k09CYagRzTfs3dfknopMYV0x0xHZv7Pls3SNMqHlyHR+ufmY76CYafQoLw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [darwin]
+
+  '@oxfmt/binding-freebsd-x64@0.76.0':
+    resolution: {integrity: sha512-J1R3YJHPdQJ2RQvzMdTVDWyizhihGiRGGAeEZxtGp629j5pcT5ypSLSiBflopD7o7tmiMD+xlNfhIVmjcHKMVQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@oxfmt/binding-linux-arm-gnueabihf@0.76.0':
+    resolution: {integrity: sha512-x9qTg6zHoqeyzmFVlIjSb9WlhZdoXaayMTeQeDeUEfKA484AgPJz7f9chLjDMONA6wUUX0FJxnVHsYgX5Zv0+g==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm]
+    os: [linux]
+
+  '@oxfmt/binding-linux-arm-musleabihf@0.76.0':
+    resolution: {integrity: sha512-303gbamm7NDllTtkeaX+8F5Da+KcSBr64mqELQEFg9XgnjfLX3YBCHUcOfgIlVTSybesy43eoeKai8oGr0P6UA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm]
+    os: [linux]
+
+  '@oxfmt/binding-linux-arm64-gnu@0.76.0':
+    resolution: {integrity: sha512-j3UAXzCJoWX9bZLaICj6DfwkI/2fzja9RpiCIbIN+2CQAcKoY+5SH5pQUcECvn32mQm17NSPE9YqTAwYx1seZg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [linux]
+
+  '@oxfmt/binding-linux-arm64-musl@0.76.0':
+    resolution: {integrity: sha512-qFZqWVkEzuxWMtUkCtHxsnohXHnUMBQr/ZIxF0KmlCSt8de/bc1lbpVgpqjb3QxCADQHG/O1s3JcowcBF2sqdw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [linux]
+
+  '@oxfmt/binding-linux-ppc64-gnu@0.76.0':
+    resolution: {integrity: sha512-ROiAid0UH2GN5lMMX2JTgKlOKx1rN+6a1WxIuBsU3j5A3MuB9U5XkREMW76XBbAImnH45mfOCFcSIwb+drcVYg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [ppc64]
+    os: [linux]
+
+  '@oxfmt/binding-linux-riscv64-gnu@0.76.0':
+    resolution: {integrity: sha512-Oyd/9ObdM2RYkZ7yzF/GyvVdbNgJcRG8BFVwnAVo3ooqzaem4E2p5eTIGB09FecQD+Q5HQEANOTEnIZTO6rBAQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [riscv64]
+    os: [linux]
+
+  '@oxfmt/binding-linux-riscv64-musl@0.76.0':
+    resolution: {integrity: sha512-86DOpmPDR5UzHSOB8y5HlOpYAIBtMx+6L72IyousNx54q1Kz61aykB4ScovFYivZUak+7Ww6tPBUjarluzYKLw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [riscv64]
+    os: [linux]
+
+  '@oxfmt/binding-linux-s390x-gnu@0.76.0':
+    resolution: {integrity: sha512-u6omjjFooKfnHLBI+3UtBVInAeuEhoM/RAIw/OiFop2QQgOan5zDfqPR6guMaylt68L60kV+by07Ibp87KDjrw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [s390x]
+    os: [linux]
+
+  '@oxfmt/binding-linux-x64-gnu@0.76.0':
+    resolution: {integrity: sha512-L0/hW1MdMrgsvuLGp9YEQOYOGj5xPHa8wVRtybdd5av03PV4qSpAq3pyfC7sn7UCA8ynRhMRTAa9Kr9nV4LGZg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [linux]
+
+  '@oxfmt/binding-linux-x64-musl@0.76.0':
+    resolution: {integrity: sha512-JNk/7HaPDJjy5kih3vq6b71Qif3tHx1ZFACGBzeHeNzyKaIpar4eFGya89GR398K2rwX0eEVmEq1npBPlEkkmg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [linux]
+
+  '@oxfmt/binding-openharmony-arm64@0.76.0':
+    resolution: {integrity: sha512-MDLrOQPXDuPKvPUCvpP3hC6kO72dsYxfpYiR08Nf5DiM75M0d8+D26JwT4uHDf0bcflvlGHcd58Hn2HpxkHUUQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [openharmony]
+
+  '@oxfmt/binding-win32-arm64-msvc@0.76.0':
+    resolution: {integrity: sha512-2CcICDrQKqMAOFuzmts/8Ov5iKb+DW/QrW4MFsl2bnRg86uoiUvtqUkHqNSY19Shegc8pBHiXMSEHDjIg94o0A==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [win32]
+
+  '@oxfmt/binding-win32-ia32-msvc@0.76.0':
+    resolution: {integrity: sha512-NjZLJg+tQpMWVSyeWBBKCpib7H/uLq84ZzxCvY5eqHzSaItuzCECGA9MBiZwmW8fnkBIfppg49Ib//LSCGAp8Q==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [ia32]
+    os: [win32]
+
+  '@oxfmt/binding-win32-x64-msvc@0.76.0':
+    resolution: {integrity: sha512-0vCMaX/qloc7uaKBDRh+62SBW8EqmhS7c8/al+PxD594ao4lyEWdcoEmVoBgnCNVW07GDpg+9uPV7x6ta9mljw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [win32]
+
+  '@rolldown/binding-android-arm64@1.1.8':
+    resolution: {integrity: sha512-yBy+BGoNYRh7qdsPTT8fj9nSrwEB/2LkIY9s0s9/PCsTNbrmJi0G0jS3PKJQ5NEbjnjbzkHqT7SN1ubuAykZ9w==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [android]
+
+  '@rolldown/binding-darwin-arm64@1.1.8':
+    resolution: {integrity: sha512-U/K7P+QWIVDhPKZwky0hZU3tSDZ8CW9BQp96ebyc8A9R5WumAgJxnNAm/85HmYNBmdoCpliRrL90nk61lBE/UQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@rolldown/binding-darwin-x64@1.1.8':
+    resolution: {integrity: sha512-JBU0CYfyaKsTCJeTGVutZIY97nK+NqOXV534xiSiJI4Q60ZbxY8ouSb108pK9VRZXgIRg2g06dj5l8dHMXCtuw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [darwin]
+
+  '@rolldown/binding-freebsd-x64@1.1.8':
+    resolution: {integrity: sha512-pZGUfncYS01m4QVGsZn686UDTAVvG+McN/l7y6NXYU7o1AG+yelH0aQmwD2ahNT7fJUQ9OOLNxKI4AUXTV+stw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@rolldown/binding-linux-arm-gnueabihf@1.1.8':
+    resolution: {integrity: sha512-VXquzD6435ouqkDS6WaB5pMfMKNR6X/hW5d5VcImYrPKU26QGo8pa27+WBpT+qVCxLLOuNekevcIClz4fFY/Qg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm]
+    os: [linux]
+
+  '@rolldown/binding-linux-arm64-gnu@1.1.8':
+    resolution: {integrity: sha512-vv/iS1diZtqRuezB1SX01YOhn7zoR1So38V6JlpzSaPi84vkBTuNj9fOwo8PlEYewLu2UnSYfGJTWt82wE2zkQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [linux]
+
+  '@rolldown/binding-linux-arm64-musl@1.1.8':
+    resolution: {integrity: sha512-aZnX74L/zcKgZ4LwoAfRLkysIBzU2bpNszR7y8UCkABiTlaUsAM90NAfsV/Wn6kDU9TwMWQsxiqDL7q4pzVv4Q==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [linux]
+
+  '@rolldown/binding-linux-ppc64-gnu@1.1.8':
+    resolution: {integrity: sha512-jv4AgWy8oNcXF4bqjlgpSB4mPzbitcA9DYusT3HKXRli/5+W2uBQCMrcC9v6IvyFgOTIcbck2gklp74wnogGYA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [ppc64]
+    os: [linux]
+
+  '@rolldown/binding-linux-s390x-gnu@1.1.8':
+    resolution: {integrity: sha512-xsB9p1k2D7WBPInrjl2SrDbJcOA9OK58JRarNxy0EW7Eir2NFkpt/CqB0TSl5hOhZbMbaOz27F0MGFh8vnY8Lw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [s390x]
+    os: [linux]
+
+  '@rolldown/binding-linux-x64-gnu@1.1.8':
+    resolution: {integrity: sha512-TDdWNZPFqSwp103hVxTWQZi6iwOrwB+BJzw+Xsc0DjKrRI7HSfc2CxhafZi0cSa3Xb+Dkf88rvPaeRWgkvY8rA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [linux]
+
+  '@rolldown/binding-linux-x64-musl@1.1.8':
+    resolution: {integrity: sha512-eh4qd+nhy+hBVGb/g+1c8iXMny985/kpyp5bcwfCiHd+G6+pbZAHhWfP7bDSQfe8rbKkU1BDAAu/yc3tSqKv+A==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [linux]
+
+  '@rolldown/binding-openharmony-arm64@1.1.8':
+    resolution: {integrity: sha512-Krg6+XkBZYLQLhTMwM9nLVCoawzwOBqsMP0ID2GsFMjmFCFg/lot8bUP1Dsup8hAfSPzbEekupVtAW3mJ1mydA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [openharmony]
+
+  '@rolldown/binding-wasm32-wasi@1.1.8':
+    resolution: {integrity: sha512-e9eQU3d7fcxLVgChl2ptJsPqBg+4R46n8u8PNm5iovRGFyEfsZdSpyHoVzwGr6pqJzByzgkh/PgQXYHriPr6Eg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [wasm32]
+
+  '@rolldown/binding-win32-arm64-msvc@1.1.8':
+    resolution: {integrity: sha512-s+I5YiLU2lUp4lw4WLPDjImKWRlGDhOZoXiNsDHyjXOJrt4X9NZGGP6cCC8Cu+DxSd4j0L6m1mImtr5qlGDx/g==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [arm64]
+    os: [win32]
+
+  '@rolldown/binding-win32-x64-msvc@1.1.8':
+    resolution: {integrity: sha512-nOq87ZXHflxsdEWeNTkD3KjqV5+QxvM/nRYyZlbnlpkxdlUvnifC+oM2hVxQ02SFztT7ReqoqMyvcM4T9T/BQg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    cpu: [x64]
+    os: [win32]
+
+  '@rolldown/pluginutils@1.0.0-rc.7':
+    resolution: {integrity: sha512-qujRfC8sFVInYSPPMLQByRh7zhwkGFS4+tyMQ83srV1qrxL4g8E2tyxVVyxd0+8QeBM1mIk9KbWxkegRr76XzA==}
+
+  '@rolldown/pluginutils@1.1.1':
+    resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
+
+  '@tailwindcss/node@4.2.2':
+    resolution: {integrity: sha512-pXS+wJ2gZpVXqFaUEjojq7jzMpTGf8rU6ipJz5ovJV6PUGmlJ+jvIwGrzdHdQ80Sg+wmQxUFuoW1UAAwHNEdFA==}
+
+  '@tailwindcss/oxide-android-arm64@4.2.2':
+    resolution: {integrity: sha512-dXGR1n+P3B6748jZO/SvHZq7qBOqqzQ+yFrXpoOWWALWndF9MoSKAT3Q0fYgAzYzGhxNYOoysRvYlpixRBBoDg==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [android]
+
+  '@tailwindcss/oxide-darwin-arm64@4.2.2':
+    resolution: {integrity: sha512-iq9Qjr6knfMpZHj55/37ouZeykwbDqF21gPFtfnhCCKGDcPI/21FKC9XdMO/XyBM7qKORx6UIhGgg6jLl7BZlg==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@tailwindcss/oxide-darwin-x64@4.2.2':
+    resolution: {integrity: sha512-BlR+2c3nzc8f2G639LpL89YY4bdcIdUmiOOkv2GQv4/4M0vJlpXEa0JXNHhCHU7VWOKWT/CjqHdTP8aUuDJkuw==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@tailwindcss/oxide-freebsd-x64@4.2.2':
+    resolution: {integrity: sha512-YUqUgrGMSu2CDO82hzlQ5qSb5xmx3RUrke/QgnoEx7KvmRJHQuZHZmZTLSuuHwFf0DJPybFMXMYf+WJdxHy/nQ==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@tailwindcss/oxide-linux-arm-gnueabihf@4.2.2':
+    resolution: {integrity: sha512-FPdhvsW6g06T9BWT0qTwiVZYE2WIFo2dY5aCSpjG/S/u1tby+wXoslXS0kl3/KXnULlLr1E3NPRRw0g7t2kgaQ==}
+    engines: {node: '>= 20'}
+    cpu: [arm]
+    os: [linux]
+
+  '@tailwindcss/oxide-linux-arm64-gnu@4.2.2':
+    resolution: {integrity: sha512-4og1V+ftEPXGttOO7eCmW7VICmzzJWgMx+QXAJRAhjrSjumCwWqMfkDrNu1LXEQzNAwz28NCUpucgQPrR4S2yw==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@tailwindcss/oxide-linux-arm64-musl@4.2.2':
+    resolution: {integrity: sha512-oCfG/mS+/+XRlwNjnsNLVwnMWYH7tn/kYPsNPh+JSOMlnt93mYNCKHYzylRhI51X+TbR+ufNhhKKzm6QkqX8ag==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@tailwindcss/oxide-linux-x64-gnu@4.2.2':
+    resolution: {integrity: sha512-rTAGAkDgqbXHNp/xW0iugLVmX62wOp2PoE39BTCGKjv3Iocf6AFbRP/wZT/kuCxC9QBh9Pu8XPkv/zCZB2mcMg==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [linux]
+
+  '@tailwindcss/oxide-linux-x64-musl@4.2.2':
+    resolution: {integrity: sha512-XW3t3qwbIwiSyRCggeO2zxe3KWaEbM0/kW9e8+0XpBgyKU4ATYzcVSMKteZJ1iukJ3HgHBjbg9P5YPRCVUxlnQ==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [linux]
+
+  '@tailwindcss/oxide-wasm32-wasi@4.2.2':
+    resolution: {integrity: sha512-eKSztKsmEsn1O5lJ4ZAfyn41NfG7vzCg496YiGtMDV86jz1q/irhms5O0VrY6ZwTUkFy/EKG3RfWgxSI3VbZ8Q==}
+    engines: {node: '>=14.0.0'}
+    cpu: [wasm32]
+    bundledDependencies:
+      - '@napi-rs/wasm-runtime'
+      - '@emnapi/core'
+      - '@emnapi/runtime'
+      - '@tybys/wasm-util'
+      - '@emnapi/wasi-threads'
+      - tslib
+
+  '@tailwindcss/oxide-win32-arm64-msvc@4.2.2':
+    resolution: {integrity: sha512-qPmaQM4iKu5mxpsrWZMOZRgZv1tOZpUm+zdhhQP0VhJfyGGO3aUKdbh3gDZc/dPLQwW4eSqWGrrcWNBZWUWaXQ==}
+    engines: {node: '>= 20'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@tailwindcss/oxide-win32-x64-msvc@4.2.2':
+    resolution: {integrity: sha512-1T/37VvI7WyH66b+vqHj/cLwnCxt7Qt3WFu5Q8hk65aOvlwAhs7rAp1VkulBJw/N4tMirXjVnylTR72uI0HGcA==}
+    engines: {node: '>= 20'}
+    cpu: [x64]
+    os: [win32]
+
+  '@tailwindcss/oxide@4.2.2':
+    resolution: {integrity: sha512-qEUA07+E5kehxYp9BVMpq9E8vnJuBHfJEC0vPC5e7iL/hw7HR61aDKoVoKzrG+QKp56vhNZe4qwkRmMC0zDLvg==}
+    engines: {node: '>= 20'}
+
+  '@tailwindcss/vite@4.2.2':
+    resolution: {integrity: sha512-mEiF5HO1QqCLXoNEfXVA1Tzo+cYsrqV7w9Juj2wdUFyW07JRenqMG225MvPwr3ZD9N1bFQj46X7r33iHxLUW0w==}
+    peerDependencies:
+      vite: ^5.2.0 || ^6 || ^7 || ^8
+
+  '@tybys/wasm-util@0.10.4':
+    resolution: {integrity: sha512-W3c4gRigFS0T/Ma4qIYF3GDAc5AQdHb1yL5znJT1Zv1YaD9Kitx656wBjvr19qbiosmZT8lWDM5BEMynUqX65A==}
+
+  '@types/node@22.19.17':
+    resolution: {integrity: sha512-wGdMcf+vPYM6jikpS/qhg6WiqSV/OhG+jeeHT/KlVqxYfD40iYJf9/AE1uQxVWFvU7MipKRkRv8NSHiCGgPr8Q==}
+
+  '@types/react-dom@19.2.3':
+    resolution: {integrity: sha512-jp2L/eY6fn+KgVVQAOqYItbF0VY/YApe5Mz2F0aykSO8gx31bYCZyvSeYxCHKvzHG5eZjc+zyaS5BrBWya2+kQ==}
+    peerDependencies:
+      '@types/react': ^19.2.0
+
+  '@types/react@19.2.14':
+    resolution: {integrity: sha512-ilcTH/UniCkMdtexkoCN0bI7pMcJDvmQFPvuPvmEaYA/NSfFTAgdUSLAoVjaRJm7+6PvcM+q1zYOwS4wTYMF9w==}
+
+  '@vitejs/plugin-react@6.0.1':
+    resolution: {integrity: sha512-l9X/E3cDb+xY3SWzlG1MOGt2usfEHGMNIaegaUGFsLkb3RCn/k8/TOXBcab+OndDI4TBtktT8/9BwwW8Vi9KUQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    peerDependencies:
+      '@rolldown/plugin-babel': ^0.1.7 || ^0.2.0
+      babel-plugin-react-compiler: ^1.0.0
+      vite: ^8.0.0
+    peerDependenciesMeta:
+      '@rolldown/plugin-babel':
+        optional: true
+      babel-plugin-react-compiler:
+        optional: true
+
+  csstype@3.2.3:
+    resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
+
+  detect-libc@2.1.2:
+    resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
+    engines: {node: '>=8'}
+
+  enhanced-resolve@5.20.1:
+    resolution: {integrity: sha512-Qohcme7V1inbAfvjItgw0EaxVX5q2rdVEZHRBrEQdRZTssLDGsL8Lwrznl8oQ/6kuTJONLaDcGjkNP247XEhcA==}
+    engines: {node: '>=10.13.0'}
+
+  fdir@6.5.0:
+    resolution: {integrity: sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg==}
+    engines: {node: '>=12.0.0'}
+    peerDependencies:
+      picomatch: ^3 || ^4
+    peerDependenciesMeta:
+      picomatch:
+        optional: true
+
+  fsevents@2.3.3:
+    resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
+    engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
+    os: [darwin]
+
+  graceful-fs@4.2.11:
+    resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
+
+  jiti@2.6.1:
+    resolution: {integrity: sha512-ekilCSN1jwRvIbgeg/57YFh8qQDNbwDb9xT/qu2DAHbFFZUicIl4ygVaAvzveMhMVr3LnpSKTNnwt8PoOfmKhQ==}
+    hasBin: true
+
+  lightningcss-android-arm64@1.32.0:
+    resolution: {integrity: sha512-YK7/ClTt4kAK0vo6w3X+Pnm0D2cf2vPHbhOXdoNti1Ga0al1P4TBZhwjATvjNwLEBCnKvjJc2jQgHXH0NEwlAg==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [android]
+
+  lightningcss-darwin-arm64@1.32.0:
+    resolution: {integrity: sha512-RzeG9Ju5bag2Bv1/lwlVJvBE3q6TtXskdZLLCyfg5pt+HLz9BqlICO7LZM7VHNTTn/5PRhHFBSjk5lc4cmscPQ==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [darwin]
+
+  lightningcss-darwin-x64@1.32.0:
+    resolution: {integrity: sha512-U+QsBp2m/s2wqpUYT/6wnlagdZbtZdndSmut/NJqlCcMLTWp5muCrID+K5UJ6jqD2BFshejCYXniPDbNh73V8w==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [darwin]
+
+  lightningcss-freebsd-x64@1.32.0:
+    resolution: {integrity: sha512-JCTigedEksZk3tHTTthnMdVfGf61Fky8Ji2E4YjUTEQX14xiy/lTzXnu1vwiZe3bYe0q+SpsSH/CTeDXK6WHig==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [freebsd]
+
+  lightningcss-linux-arm-gnueabihf@1.32.0:
+    resolution: {integrity: sha512-x6rnnpRa2GL0zQOkt6rts3YDPzduLpWvwAF6EMhXFVZXD4tPrBkEFqzGowzCsIWsPjqSK+tyNEODUBXeeVHSkw==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm]
+    os: [linux]
+
+  lightningcss-linux-arm64-gnu@1.32.0:
+    resolution: {integrity: sha512-0nnMyoyOLRJXfbMOilaSRcLH3Jw5z9HDNGfT/gwCPgaDjnx0i8w7vBzFLFR1f6CMLKF8gVbebmkUN3fa/kQJpQ==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [linux]
+
+  lightningcss-linux-arm64-musl@1.32.0:
+    resolution: {integrity: sha512-UpQkoenr4UJEzgVIYpI80lDFvRmPVg6oqboNHfoH4CQIfNA+HOrZ7Mo7KZP02dC6LjghPQJeBsvXhJod/wnIBg==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [linux]
+
+  lightningcss-linux-x64-gnu@1.32.0:
+    resolution: {integrity: sha512-V7Qr52IhZmdKPVr+Vtw8o+WLsQJYCTd8loIfpDaMRWGUZfBOYEJeyJIkqGIDMZPwPx24pUMfwSxxI8phr/MbOA==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [linux]
+
+  lightningcss-linux-x64-musl@1.32.0:
+    resolution: {integrity: sha512-bYcLp+Vb0awsiXg/80uCRezCYHNg1/l3mt0gzHnWV9XP1W5sKa5/TCdGWaR/zBM2PeF/HbsQv/j2URNOiVuxWg==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [linux]
+
+  lightningcss-win32-arm64-msvc@1.32.0:
+    resolution: {integrity: sha512-8SbC8BR40pS6baCM8sbtYDSwEVQd4JlFTOlaD3gWGHfThTcABnNDBda6eTZeqbofalIJhFx0qKzgHJmcPTnGdw==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [arm64]
+    os: [win32]
+
+  lightningcss-win32-x64-msvc@1.32.0:
+    resolution: {integrity: sha512-Amq9B/SoZYdDi1kFrojnoqPLxYhQ4Wo5XiL8EVJrVsB8ARoC1PWW6VGtT0WKCemjy8aC+louJnjS7U18x3b06Q==}
+    engines: {node: '>= 12.0.0'}
+    cpu: [x64]
+    os: [win32]
+
+  lightningcss@1.32.0:
+    resolution: {integrity: sha512-NXYBzinNrblfraPGyrbPoD19C1h9lfI/1mzgWYvXUTe414Gz/X1FD2XBZSZM7rRTrMA8JL3OtAaGifrIKhQ5yQ==}
+    engines: {node: '>= 12.0.0'}
+
+  magic-string@0.30.21:
+    resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
+
+  nanoid@3.3.19:
+    resolution: {integrity: sha512-Y2tUNy4ouw6tq5oDSKeQYGOyhkUBhNOcGV/02KC+6kd9eDGqdZd++mjMiIDilrBYvjEnCYvVtsuHCuP+okSfug==}
+    engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
+    hasBin: true
+
+  oxfmt@0.76.0:
+    resolution: {integrity: sha512-Yo9RIn9lRWTm/U8obHbXUWc39lCpEFXlEggFoPx01zS18OCFi7mAwMmL05+p1AunuJgSkONffWyBHJzpMMCRuQ==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    hasBin: true
+    peerDependencies:
+      '@astrojs/compiler-rs': ^0.5.0
+      svelte: ^5.0.0
+      vite-plus: '*'
+    peerDependenciesMeta:
+      '@astrojs/compiler-rs':
+        optional: true
+      svelte:
+        optional: true
+      vite-plus:
+        optional: true
+
+  picocolors@1.1.1:
+    resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
+
+  picomatch@4.0.7:
+    resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
+    engines: {node: '>=12'}
+
+  postcss@8.5.23:
+    resolution: {integrity: sha512-g50586zr4bZmwFiTlflMu8E0bDTb5I5gertgwAKmsdUlTQIhZtunzUlD1WSzwcVWPoAVpsrA6vlfCD7oXvRwgg==}
+    engines: {node: ^10 || ^12 || >=14}
+
+  react-dom@19.2.4:
+    resolution: {integrity: sha512-AXJdLo8kgMbimY95O2aKQqsz2iWi9jMgKJhRBAxECE4IFxfcazB2LmzloIoibJI3C12IlY20+KFaLv+71bUJeQ==}
+    peerDependencies:
+      react: ^19.2.4
+
+  react@19.2.4:
+    resolution: {integrity: sha512-9nfp2hYpCwOjAN+8TZFGhtWEwgvWHXqESH8qT89AT/lWklpLON22Lc8pEtnpsZz7VmawabSU0gCjnj8aC0euHQ==}
+    engines: {node: '>=0.10.0'}
+
+  rolldown@1.1.8:
+    resolution: {integrity: sha512-YvKOji41VFBeXSo2yPDwZDI+0k4MY6zpRDDHjVdfeiVJB2KvOfGuXAKlLtrS2cgMNd9kCBxM9Z+gmuc0H84UOw==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    hasBin: true
+
+  scheduler@0.27.0:
+    resolution: {integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==}
+
+  source-map-js@1.2.2:
+    resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
+    engines: {node: '>=0.10.0'}
+
+  tailwindcss@4.2.2:
+    resolution: {integrity: sha512-KWBIxs1Xb6NoLdMVqhbhgwZf2PGBpPEiwOqgI4pFIYbNTfBXiKYyWoTsXgBQ9WFg/OlhnvHaY+AEpW7wSmFo2Q==}
+
+  tapable@2.3.2:
+    resolution: {integrity: sha512-1MOpMXuhGzGL5TTCZFItxCc0AARf1EZFQkGqMm7ERKj8+Hgr5oLvJOVFcC+lRmR8hCe2S3jC4T5D7Vg/d7/fhA==}
+    engines: {node: '>=6'}
+
+  tinyglobby@0.2.17:
+    resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
+    engines: {node: '>=12.0.0'}
+
+  tinypool@2.2.0:
+    resolution: {integrity: sha512-jBrmx4lYmaC9k/mgPbylxs7kBUxHtD8256up+HjLaDFfXScKJQyil+SWXSvhAtT7XHo+yTVlpB81PGmHP8oLSQ==}
+    engines: {node: ^20.0.0 || >=22.0.0}
+
+  tslib@2.8.1:
+    resolution: {integrity: sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==}
+
+  typescript@5.9.3:
+    resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+  undici-types@6.21.0:
+    resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
+
+  vite@8.1.7:
+    resolution: {integrity: sha512-VUfShUOzJPHXz1o6YpAy92kkbuke3SWfEnHzFKg6oIc+tfXHgSiIz36RhKR4UP0FvJaY8Ku/NPFjMRodAccWWg==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    hasBin: true
+    peerDependencies:
+      '@types/node': ^20.19.0 || >=22.12.0
+      '@vitejs/devtools': ^0.3.0
+      esbuild: ^0.27.0 || ^0.28.0
+      jiti: '>=1.21.0'
+      less: ^4.0.0
+      sass: ^1.70.0
+      sass-embedded: ^1.70.0
+      stylus: '>=0.54.8'
+      sugarss: ^5.0.0
+      terser: ^5.16.0
+      tsx: ^4.8.1
+      yaml: ^2.4.2
+    peerDependenciesMeta:
+      '@types/node':
+        optional: true
+      '@vitejs/devtools':
+        optional: true
+      esbuild:
+        optional: true
+      jiti:
+        optional: true
+      less:
+        optional: true
+      sass:
+        optional: true
+      sass-embedded:
+        optional: true
+      stylus:
+        optional: true
+      sugarss:
+        optional: true
+      terser:
+        optional: true
+      tsx:
+        optional: true
+      yaml:
+        optional: true
+
+snapshots:
+
+  '@emnapi/core@1.11.1':
+    dependencies:
+      '@emnapi/wasi-threads': 1.2.2
+      tslib: 2.8.1
+    optional: true
+
+  '@emnapi/runtime@1.11.1':
+    dependencies:
+      tslib: 2.8.1
+    optional: true
+
+  '@emnapi/wasi-threads@1.2.2':
+    dependencies:
+      tslib: 2.8.1
+    optional: true
+
+  '@jridgewell/gen-mapping@0.3.13':
+    dependencies:
+      '@jridgewell/sourcemap-codec': 1.5.5
+      '@jridgewell/trace-mapping': 0.3.31
+
+  '@jridgewell/remapping@2.3.5':
+    dependencies:
+      '@jridgewell/gen-mapping': 0.3.13
+      '@jridgewell/trace-mapping': 0.3.31
+
+  '@jridgewell/resolve-uri@3.1.2': {}
+
+  '@jridgewell/sourcemap-codec@1.5.5': {}
+
+  '@jridgewell/trace-mapping@0.3.31':
+    dependencies:
+      '@jridgewell/resolve-uri': 3.1.2
+      '@jridgewell/sourcemap-codec': 1.5.5
+
+  '@napi-rs/wasm-runtime@1.1.6(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1)':
+    dependencies:
+      '@emnapi/core': 1.11.1
+      '@emnapi/runtime': 1.11.1
+      '@tybys/wasm-util': 0.10.4
+    optional: true
+
+  '@oxc-project/types@0.139.0': {}
+
+  '@oxfmt/binding-android-arm-eabi@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-android-arm64@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-darwin-arm64@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-darwin-x64@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-freebsd-x64@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-arm-gnueabihf@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-arm-musleabihf@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-arm64-gnu@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-arm64-musl@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-ppc64-gnu@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-riscv64-gnu@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-riscv64-musl@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-s390x-gnu@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-x64-gnu@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-linux-x64-musl@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-openharmony-arm64@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-win32-arm64-msvc@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-win32-ia32-msvc@0.76.0':
+    optional: true
+
+  '@oxfmt/binding-win32-x64-msvc@0.76.0':
+    optional: true
+
+  '@rolldown/binding-android-arm64@1.1.8':
+    optional: true
+
+  '@rolldown/binding-darwin-arm64@1.1.8':
+    optional: true
+
+  '@rolldown/binding-darwin-x64@1.1.8':
+    optional: true
+
+  '@rolldown/binding-freebsd-x64@1.1.8':
+    optional: true
+
+  '@rolldown/binding-linux-arm-gnueabihf@1.1.8':
+    optional: true
+
+  '@rolldown/binding-linux-arm64-gnu@1.1.8':
+    optional: true
+
+  '@rolldown/binding-linux-arm64-musl@1.1.8':
+    optional: true
+
+  '@rolldown/binding-linux-ppc64-gnu@1.1.8':
+    optional: true
+
+  '@rolldown/binding-linux-s390x-gnu@1.1.8':
+    optional: true
+
+  '@rolldown/binding-linux-x64-gnu@1.1.8':
+    optional: true
+
+  '@rolldown/binding-linux-x64-musl@1.1.8':
+    optional: true
+
+  '@rolldown/binding-openharmony-arm64@1.1.8':
+    optional: true
+
+  '@rolldown/binding-wasm32-wasi@1.1.8':
+    dependencies:
+      '@emnapi/core': 1.11.1
+      '@emnapi/runtime': 1.11.1
+      '@napi-rs/wasm-runtime': 1.1.6(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1)
+    optional: true
+
+  '@rolldown/binding-win32-arm64-msvc@1.1.8':
+    optional: true
+
+  '@rolldown/binding-win32-x64-msvc@1.1.8':
+    optional: true
+
+  '@rolldown/pluginutils@1.0.0-rc.7': {}
+
+  '@rolldown/pluginutils@1.1.1': {}
+
+  '@tailwindcss/node@4.2.2':
+    dependencies:
+      '@jridgewell/remapping': 2.3.5
+      enhanced-resolve: 5.20.1
+      jiti: 2.6.1
+      lightningcss: 1.32.0
+      magic-string: 0.30.21
+      source-map-js: 1.2.2
+      tailwindcss: 4.2.2
+
+  '@tailwindcss/oxide-android-arm64@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-darwin-arm64@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-darwin-x64@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-freebsd-x64@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-linux-arm-gnueabihf@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-linux-arm64-gnu@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-linux-arm64-musl@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-linux-x64-gnu@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-linux-x64-musl@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-wasm32-wasi@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-win32-arm64-msvc@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide-win32-x64-msvc@4.2.2':
+    optional: true
+
+  '@tailwindcss/oxide@4.2.2':
+    optionalDependencies:
+      '@tailwindcss/oxide-android-arm64': 4.2.2
+      '@tailwindcss/oxide-darwin-arm64': 4.2.2
+      '@tailwindcss/oxide-darwin-x64': 4.2.2
+      '@tailwindcss/oxide-freebsd-x64': 4.2.2
+      '@tailwindcss/oxide-linux-arm-gnueabihf': 4.2.2
+      '@tailwindcss/oxide-linux-arm64-gnu': 4.2.2
+      '@tailwindcss/oxide-linux-arm64-musl': 4.2.2
+      '@tailwindcss/oxide-linux-x64-gnu': 4.2.2
+      '@tailwindcss/oxide-linux-x64-musl': 4.2.2
+      '@tailwindcss/oxide-wasm32-wasi': 4.2.2
+      '@tailwindcss/oxide-win32-arm64-msvc': 4.2.2
+      '@tailwindcss/oxide-win32-x64-msvc': 4.2.2
+
+  '@tailwindcss/vite@4.2.2(vite@8.1.7(@types/node@22.19.17)(jiti@2.6.1))':
+    dependencies:
+      '@tailwindcss/node': 4.2.2
+      '@tailwindcss/oxide': 4.2.2
+      tailwindcss: 4.2.2
+      vite: 8.1.7(@types/node@22.19.17)(jiti@2.6.1)
+
+  '@tybys/wasm-util@0.10.4':
+    dependencies:
+      tslib: 2.8.1
+    optional: true
+
+  '@types/node@22.19.17':
+    dependencies:
+      undici-types: 6.21.0
+
+  '@types/react-dom@19.2.3(@types/react@19.2.14)':
+    dependencies:
+      '@types/react': 19.2.14
+
+  '@types/react@19.2.14':
+    dependencies:
+      csstype: 3.2.3
+
+  '@vitejs/plugin-react@6.0.1(vite@8.1.7(@types/node@22.19.17)(jiti@2.6.1))':
+    dependencies:
+      '@rolldown/pluginutils': 1.0.0-rc.7
+      vite: 8.1.7(@types/node@22.19.17)(jiti@2.6.1)
+
+  csstype@3.2.3: {}
+
+  detect-libc@2.1.2: {}
+
+  enhanced-resolve@5.20.1:
+    dependencies:
+      graceful-fs: 4.2.11
+      tapable: 2.3.2
+
+  fdir@6.5.0(picomatch@4.0.7):
+    optionalDependencies:
+      picomatch: 4.0.7
+
+  fsevents@2.3.3:
+    optional: true
+
+  graceful-fs@4.2.11: {}
+
+  jiti@2.6.1: {}
+
+  lightningcss-android-arm64@1.32.0:
+    optional: true
+
+  lightningcss-darwin-arm64@1.32.0:
+    optional: true
+
+  lightningcss-darwin-x64@1.32.0:
+    optional: true
+
+  lightningcss-freebsd-x64@1.32.0:
+    optional: true
+
+  lightningcss-linux-arm-gnueabihf@1.32.0:
+    optional: true
+
+  lightningcss-linux-arm64-gnu@1.32.0:
+    optional: true
+
+  lightningcss-linux-arm64-musl@1.32.0:
+    optional: true
+
+  lightningcss-linux-x64-gnu@1.32.0:
+    optional: true
+
+  lightningcss-linux-x64-musl@1.32.0:
+    optional: true
+
+  lightningcss-win32-arm64-msvc@1.32.0:
+    optional: true
+
+  lightningcss-win32-x64-msvc@1.32.0:
+    optional: true
+
+  lightningcss@1.32.0:
+    dependencies:
+      detect-libc: 2.1.2
+    optionalDependencies:
+      lightningcss-android-arm64: 1.32.0
+      lightningcss-darwin-arm64: 1.32.0
+      lightningcss-darwin-x64: 1.32.0
+      lightningcss-freebsd-x64: 1.32.0
+      lightningcss-linux-arm-gnueabihf: 1.32.0
+      lightningcss-linux-arm64-gnu: 1.32.0
+      lightningcss-linux-arm64-musl: 1.32.0
+      lightningcss-linux-x64-gnu: 1.32.0
+      lightningcss-linux-x64-musl: 1.32.0
+      lightningcss-win32-arm64-msvc: 1.32.0
+      lightningcss-win32-x64-msvc: 1.32.0
+
+  magic-string@0.30.21:
+    dependencies:
+      '@jridgewell/sourcemap-codec': 1.5.5
+
+  nanoid@3.3.19: {}
+
+  oxfmt@0.76.0:
+    dependencies:
+      tinypool: 2.2.0
+    optionalDependencies:
+      '@oxfmt/binding-android-arm-eabi': 0.76.0
+      '@oxfmt/binding-android-arm64': 0.76.0
+      '@oxfmt/binding-darwin-arm64': 0.76.0
+      '@oxfmt/binding-darwin-x64': 0.76.0
+      '@oxfmt/binding-freebsd-x64': 0.76.0
+      '@oxfmt/binding-linux-arm-gnueabihf': 0.76.0
+      '@oxfmt/binding-linux-arm-musleabihf': 0.76.0
+      '@oxfmt/binding-linux-arm64-gnu': 0.76.0
+      '@oxfmt/binding-linux-arm64-musl': 0.76.0
+      '@oxfmt/binding-linux-ppc64-gnu': 0.76.0
+      '@oxfmt/binding-linux-riscv64-gnu': 0.76.0
+      '@oxfmt/binding-linux-riscv64-musl': 0.76.0
+      '@oxfmt/binding-linux-s390x-gnu': 0.76.0
+      '@oxfmt/binding-linux-x64-gnu': 0.76.0
+      '@oxfmt/binding-linux-x64-musl': 0.76.0
+      '@oxfmt/binding-openharmony-arm64': 0.76.0
+      '@oxfmt/binding-win32-arm64-msvc': 0.76.0
+      '@oxfmt/binding-win32-ia32-msvc': 0.76.0
+      '@oxfmt/binding-win32-x64-msvc': 0.76.0
+
+  picocolors@1.1.1: {}
+
+  picomatch@4.0.7: {}
+
+  postcss@8.5.23:
+    dependencies:
+      nanoid: 3.3.19
+      picocolors: 1.1.1
+      source-map-js: 1.2.2
+
+  react-dom@19.2.4(react@19.2.4):
+    dependencies:
+      react: 19.2.4
+      scheduler: 0.27.0
+
+  react@19.2.4: {}
+
+  rolldown@1.1.8:
+    dependencies:
+      '@oxc-project/types': 0.139.0
+      '@rolldown/pluginutils': 1.1.1
+    optionalDependencies:
+      '@rolldown/binding-android-arm64': 1.1.8
+      '@rolldown/binding-darwin-arm64': 1.1.8
+      '@rolldown/binding-darwin-x64': 1.1.8
+      '@rolldown/binding-freebsd-x64': 1.1.8
+      '@rolldown/binding-linux-arm-gnueabihf': 1.1.8
+      '@rolldown/binding-linux-arm64-gnu': 1.1.8
+      '@rolldown/binding-linux-arm64-musl': 1.1.8
+      '@rolldown/binding-linux-ppc64-gnu': 1.1.8
+      '@rolldown/binding-linux-s390x-gnu': 1.1.8
+      '@rolldown/binding-linux-x64-gnu': 1.1.8
+      '@rolldown/binding-linux-x64-musl': 1.1.8
+      '@rolldown/binding-openharmony-arm64': 1.1.8
+      '@rolldown/binding-wasm32-wasi': 1.1.8
+      '@rolldown/binding-win32-arm64-msvc': 1.1.8
+      '@rolldown/binding-win32-x64-msvc': 1.1.8
+
+  scheduler@0.27.0: {}
+
+  source-map-js@1.2.2: {}
+
+  tailwindcss@4.2.2: {}
+
+  tapable@2.3.2: {}
+
+  tinyglobby@0.2.17:
+    dependencies:
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
+
+  tinypool@2.2.0: {}
+
+  tslib@2.8.1:
+    optional: true
+
+  typescript@5.9.3: {}
+
+  undici-types@6.21.0: {}
+
+  vite@8.1.7(@types/node@22.19.17)(jiti@2.6.1):
+    dependencies:
+      lightningcss: 1.32.0
+      picomatch: 4.0.7
+      postcss: 8.5.23
+      rolldown: 1.1.8
+      tinyglobby: 0.2.17
+    optionalDependencies:
+      '@types/node': 22.19.17
+      fsevents: 2.3.3
+      jiti: 2.6.1
+
+*.log
+.claude-replay.*
+.tmp-*
+/.figma/design-context/
+
+# Platform-managed agentplat state, not project source. In the
+# client-initiated single-repo workspace layout (make's `Path: "."` spec) the
+# repo root IS the workspace root, so these land inside this repo rather than
+# beside it.
+/.plugins/
+/.opencode-skills/
+
+<path id="Vector" d="M7.684 1.5294C7.71322 1.47037 7.75835 1.42068 7.8143 1.38595C7.87026 1.35121 7.93481 1.3328 8.00067 1.3328C8.06653 1.3328 8.13108 1.35121 8.18703 1.38595C8.24299 1.42068 8.28812 1.47037 8.31733 1.5294L9.85733 4.64873C9.95878 4.85404 10.1085 5.03167 10.2937 5.16636C10.479 5.30106 10.6941 5.3888 10.9207 5.42206L14.3647 5.92606C14.4299 5.93552 14.4912 5.96304 14.5417 6.00553C14.5921 6.04801 14.6296 6.10376 14.65 6.16647C14.6704 6.22917 14.6728 6.29633 14.6571 6.36035C14.6413 6.42437 14.6079 6.4827 14.5607 6.52873L12.07 8.95406C11.9057 9.11413 11.7828 9.31172 11.7119 9.52981C11.6409 9.74791 11.624 9.97999 11.6627 10.2061L12.2507 13.6327C12.2622 13.698 12.2551 13.7651 12.2303 13.8265C12.2055 13.8879 12.164 13.9411 12.1104 13.9801C12.0568 14.019 11.9933 14.0421 11.9272 14.0467C11.8612 14.0513 11.7951 14.0372 11.7367 14.0061L8.658 12.3874C8.45514 12.2809 8.22945 12.2252 8.00033 12.2252C7.77121 12.2252 7.54552 12.2809 7.34267 12.3874L4.26467 14.0061C4.20622 14.037 4.14026 14.0509 4.0743 14.0462C4.00834 14.0415 3.94501 14.0184 3.89153 13.9795C3.83805 13.9406 3.79656 13.8875 3.77177 13.8262C3.74699 13.7649 3.73991 13.6979 3.75133 13.6327L4.33867 10.2067C4.37746 9.98055 4.36066 9.74833 4.28969 9.53009C4.21873 9.31186 4.09574 9.11417 3.93133 8.95406L1.44067 6.5294C1.39306 6.48342 1.35933 6.42499 1.34331 6.36078C1.32729 6.29656 1.32962 6.22914 1.35005 6.16619C1.37048 6.10324 1.40818 6.04729 1.45885 6.00472C1.50952 5.96215 1.57114 5.93466 1.63667 5.9254L5.08 5.42206C5.30684 5.38906 5.52226 5.30143 5.70772 5.16672C5.89319 5.03201 6.04314 4.85424 6.14467 4.64873L7.684 1.5294Z" stroke-width="2" stroke-linecap="round" stroke="#FFB703"/>
+</g>import { FormEvent, useEffect, useMemo, useState } from 'react'
+
+const A = `${import.meta.env.BASE_URL}assets`
+
+type Page = 'home' | 'news' | 'gallery' | 'music' | 'projects' | 'forum' | 'events'
+
+const pageMeta: Record<Page, { label: string; eyebrow: string; title: string; description: string }> = {
+  home: { label: 'Главная', eyebrow: 'ФАН-СООБЩЕСТВО', title: 'HATSUNE MIKU', description: '' },
+  news: { label: 'Новости', eyebrow: 'СВЕЖИЕ ПУБЛИКАЦИИ', title: 'Новости сообщества', description: 'Релизы, анонсы концертов и важные события мира Hatsune Miku.' },
+  gallery: { label: 'Галерея', eyebrow: 'ТВОРЧЕСТВО ФАНАТОВ', title: 'Галерея', description: 'Иллюстрации, образы и визуальные истории от участников сообщества.' },
+  music: { label: 'Музыка', eyebrow: 'СЛУШАТЬ ВМЕСТЕ', title: 'Музыка', description: 'Подборки треков, новые релизы и любимые композиции фанатов.' },
+  projects: { label: 'Фан-проекты', eyebrow: 'СОЗДАНО СООБЩЕСТВОМ', title: 'Фан-проекты', description: 'Косплей, видео, переводы и интерактивные проекты участников.' },
+  forum: { label: 'Форум', eyebrow: 'ОБСУЖДЕНИЯ', title: 'Форум', description: 'Темы, вопросы и дружеское общение о музыке и творчестве.' },
+  events: { label: 'События', eyebrow: 'КАЛЕНДАРЬ', title: 'События', description: 'Концерты, встречи и онлайн-трансляции для поклонников Miku.' },
+}
+
+const sections = [
+  { page: 'news' as Page, icon: '7ef9b.svg', title: 'Новости', text: 'Обновления, анонсы и события сообщества.' },
+  { page: 'gallery' as Page, icon: 'd8d2b.svg', title: 'Галерея', text: 'Арт, иллюстрации и фан-арт сообщества.' },
+  { page: 'music' as Page, icon: '3ea48.svg', title: 'Музыка', text: 'Плейлисты, каверы и новые релизы.' },
+  { page: 'projects' as Page, icon: '19275.svg', title: 'Фан-проекты', text: 'Косплей, видео и креативные проекты.' },
+  { page: 'forum' as Page, icon: '59142.svg', title: 'Форум', text: 'Обсуждения, темы и прямая связь.' },
+  { page: 'events' as Page, icon: '805c7.svg', title: 'События', text: 'Концерты, встречи и онлайн-трансляции.' },
+]
+
+const news = [
+  { id: 'n1', tag: 'РЕЛИЗ', date: '18 июня 2025', title: 'Новый музыкальный сборник Digital Stars', text: 'Двенадцать электронных треков от продюсеров из разных стран уже доступны для прослушивания.' },
+  { id: 'n2', tag: 'КОНЦЕРТ', date: '14 июня 2025', title: 'Объявлены даты европейского тура', text: 'В программе — любимые хиты, новая сценография и специальные номера для каждого города.' },
+  { id: 'n3', tag: 'СООБЩЕСТВО', date: '10 июня 2025', title: 'Итоги конкурса летних иллюстраций', text: 'Публикуем работы финалистов и открываем зрительское голосование.' },
+  { id: 'n4', tag: 'ИГРА', date: '6 июня 2025', title: 'Ритм-игра получила большое обновление', text: 'Добавлены новые композиции, костюмы и совместные испытания.' },
+]
+
+const gallery = [
+  { id: 'g1', title: 'Neon Stage', author: 'Airi', tone: 'violet' },
+  { id: 'g2', title: 'Summer Voice', author: 'Mio', tone: 'coral' },
+  { id: 'g3', title: 'Digital Dream', author: 'LukaDraws', tone: 'aqua' },
+  { id: 'g4', title: 'Future Light', author: 'Kira', tone: 'pink' },
+  { id: 'g5', title: 'City Melody', author: 'Neko', tone: 'blue' },
+  { id: 'g6', title: 'First Sound', author: 'Sora', tone: 'lilac' },
+]
+
+const tracks = [
+  { id: 'm1', title: 'World is Mine', artist: 'ryo (supercell)', duration: '4:12' },
+  { id: 'm2', title: 'Tell Your World', artist: 'livetune', duration: '4:15' },
+  { id: 'm3', title: '39 Music!', artist: 'Mikito-P', duration: '4:26' },
+  { id: 'm4', title: 'Hand in Hand', artist: 'kz (livetune)', duration: '5:10' },
+  { id: 'm5', title: 'Melt', artist: 'ryo (supercell)', duration: '4:16' },
+]
+
+const projects = [
+  { id: 'p1', type: 'ВИДЕО', title: 'Miku Around the World', text: 'Фанатский видеопроект с кадрами из 24 городов.', progress: 78 },
+  { id: 'p2', type: 'ПЕРЕВОД', title: 'Архив интервью', text: 'Перевод редких интервью с продюсерами и художниками.', progress: 54 },
+  { id: 'p3', type: 'КОСПЛЕЙ', title: 'Digital Stars Lookbook', text: 'Коллективный фотоальбом сценических образов.', progress: 91 },
+]
+
+const initialTopics = [
+  { id: 't1', title: 'Какой концерт вы пересматриваете чаще всего?', author: 'MikuFan39', replies: 48, category: 'Концерты' },
+  { id: 't2', title: 'Делимся любимыми малоизвестными треками', author: 'neon_voice', replies: 32, category: 'Музыка' },
+  { id: 't3', title: 'Советы для первого цифрового рисунка', author: 'aqua_line', replies: 21, category: 'Творчество' },
+]
+
+const events = [
+  { id: 'e1', day: '28', month: 'ИЮН', title: 'Онлайн-вечер Digital Stars', place: 'Прямая трансляция', time: '19:00 МСК' },
+  { id: 'e2', day: '12', month: 'ИЮЛ', title: 'Фан-встреча: летний арт-пикник', place: 'Москва, Музеон', time: '15:00' },
+  { id: 'e3', day: '03', month: 'АВГ', title: 'Просмотр Magical Mirai', place: 'Голосовой канал сообщества', time: '18:30 МСК' },
+  { id: 'e4', day: '31', month: 'АВГ', title: 'День рождения Hatsune Miku', place: 'Большой онлайн-фестиваль', time: 'Весь день' },
+]
+
+function getPage(): Page {
+  const page = window.location.hash.replace('#/', '') as Page
+  return pageMeta[page] ? page : 'home'
+}
+
+function useStoredSet(key: string) {
+  const [items, setItems] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(key) || '[]')))
+  const toggle = (id: string) => setItems((current) => {
+    const next = new Set(current)
+    next.has(id) ? next.delete(id) : next.add(id)
+    localStorage.setItem(key, JSON.stringify([...next]))
+    return next
+  })
+  return [items, toggle] as const
+}
+
+export default function App() {
+  const [page, setPage] = useState<Page>(getPage)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [joined, setJoined] = useState(() => localStorage.getItem('miku-joined') === 'true')
+  const [toast, setToast] = useState('')
+  const [favorites, toggleFavorite] = useStoredSet('miku-favorites')
+  const [rsvp, toggleRsvp] = useStoredSet('miku-rsvp')
+  const [playing, setPlaying] = useState<string | null>(null)
+  const [topics, setTopics] = useState(() => JSON.parse(localStorage.getItem('miku-topics') || 'null') || initialTopics)
+
+  useEffect(() => {
+    const onHash = () => { setPage(getPage()); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+    window.addEventListener('hashchange', onHash)
+    if (!window.location.hash) window.location.hash = '#/home'
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(''), 2600)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  const navigate = (next: Page) => { window.location.hash = `#/${next}` }
+  const join = () => {
+    const next = !joined
+    setJoined(next)
+    localStorage.setItem('miku-joined', String(next))
+    setToast(next ? 'Добро пожаловать в сообщество!' : 'Вы покинули сообщество')
+  }
+
+  const shared = { favorites, toggleFavorite, rsvp, toggleRsvp, playing, setPlaying, topics, setTopics, setToast, navigate }
+
+  return (
+    <div className="site-shell">
+      <div className="design-glows" aria-hidden="true">
+        <img className="glow-one" src={`${A}/590be.svg`} alt="" />
+        <img className="glow-two" src={`${A}/afc92.svg`} alt="" />
+        <img className="glow-three" src={`${A}/17d09.svg`} alt="" />
+      </div>
+      <Header page={page} navigate={navigate} menuOpen={menuOpen} setMenuOpen={setMenuOpen} onSearch={() => setSearchOpen(true)} onProfile={() => setProfileOpen(true)} notificationsOpen={notificationsOpen} setNotificationsOpen={setNotificationsOpen} favorites={favorites.size} />
+      <main>
+        {page === 'home' ? <Home joined={joined} join={join} navigate={navigate} /> : <InnerPage page={page} {...shared} />}
+      </main>
+      <Footer navigate={navigate} />
+      {searchOpen && <SearchModal close={() => setSearchOpen(false)} navigate={navigate} />}
+      {profileOpen && <ProfileModal close={() => setProfileOpen(false)} joined={joined} favorites={favorites.size} events={rsvp.size} />}
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </div>
+  )
+}
+
+function Header({ page, navigate, menuOpen, setMenuOpen, onSearch, onProfile, notificationsOpen, setNotificationsOpen, favorites }: any) {
+  return (
+    <header className="header">
+      <button className="brand" onClick={() => navigate('home')} aria-label="На главную">
+        <span className="brand-mark">M</span>
+        <span><b>HATSUNE MIKU</b><small>Фан-сообщество</small></span>
+      </button>
+      <button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Открыть меню"><span /><span /><span /></button>
+      <nav className={menuOpen ? 'nav open' : 'nav'}>
+        {(['home', 'news', 'gallery', 'projects', 'forum'] as Page[]).map((item) => (
+          <button key={item} className={page === item ? 'active' : ''} onClick={() => navigate(item)}>{item === 'projects' ? 'Фан-арт' : pageMeta[item].label}</button>
+        ))}
+      </nav>
+      <div className="header-actions">
+        <button className="icon-button" onClick={onSearch} aria-label="Поиск"><img src={`${A}/3c717.svg`} alt="" /></button>
+        <div className="popover-wrap">
+          <button className="icon-button" onClick={() => setNotificationsOpen(!notificationsOpen)} aria-label="Уведомления"><img src={`${A}/bd458.svg`} alt="" /><i /></button>
+          {notificationsOpen && <div className="popover notifications"><b>Уведомления</b><p>Открыта регистрация на летний арт-пикник.</p><p>В галерее появились новые работы.</p></div>}
+        </div>
+        <button className="icon-button" onClick={onProfile} aria-label="Профиль"><img src={`${A}/b2b2a.svg`} alt="" />{favorites > 0 && <em>{favorites}</em>}</button>
+      </div>
+    </header>
+  )
+}
+
+function Home({ joined, join, navigate }: { joined: boolean; join: () => void; navigate: (p: Page) => void }) {
+  return (
+    <>
+      <section className="hero content">
+        <div className="hero-copy">
+          <div className="eyebrow-row"><span>ФАН-СООБЩЕСТВО</span><b>Новости, арт, музыка и события</b></div>
+          <h1><span>HATSUNE</span><span>MIKU</span></h1>
+          <p>Присоединяйтесь к сообществу поклонников, чтобы делиться работами, обсуждать новые релизы и участвовать в событиях вместе с другими фанатами.</p>
+          <div className="button-row">
+            <button className="primary" onClick={join}>{joined ? 'Вы в сообществе' : 'Вступить в сообщество'}</button>
+            <button className="secondary" onClick={() => document.getElementById('about')?.scrollIntoView({ behavior: 'smooth' })}>О Мику</button>
+          </div>
+          <div className="stat-row">
+            <span><img src={`${A}/a80fc.svg`} alt="" />12 480 участников</span>
+            <span><img src={`${A}/3f5dc.svg`} alt="" />Ежедневные обновления</span>
+          </div>
+        </div>
+        <div className="hero-art">
+          <img src={`${A}/e510c.png`} alt="Hatsune Miku на сияющем музыкальном фоне" />
+          <span>НОВЫЙ КОНТЕНТ КАЖДЫЙ ДЕНЬ</span>
+        </div>
+      </section>
+      <section className="features content">
+        <div className="section-heading"><div><h2>Избранные разделы</h2><p>Быстрый доступ к самым популярным сегментам сообщества.</p></div><button onClick={() => navigate('news')}>Смотреть все</button></div>
+        <div className="section-grid">
+          {sections.map((section) => <button className="section-card" key={section.page} onClick={() => navigate(section.page)}><span><img src={`${A}/${section.icon}`} alt="" /></span><b>{section.title}</b><p>{section.text}</p></button>)}
+        </div>
+      </section>
+      <section className="about content" id="about">
+        <div><span className="eyebrow">ВИРТУАЛЬНАЯ ПЕВИЦА</span><h2>Голос будущего, который создают люди</h2></div>
+        <p>Hatsune Miku — виртуальная исполнительница и открытая творческая платформа. Тысячи музыкантов, художников и режиссёров по всему миру создают с ней музыку, иллюстрации и истории.</p>
+      </section>
+    </>
+  )
+}
+
+function InnerPage(props: any) {
+  const { page } = props
+  return (
+    <div className="inner content">
+      <div className="page-hero"><span className="eyebrow">{pageMeta[page as Page].eyebrow}</span><h1>{pageMeta[page as Page].title}</h1><p>{pageMeta[page as Page].description}</p></div>
+      {page === 'news' && <NewsPage {...props} />}
+      {page === 'gallery' && <GalleryPage {...props} />}
+      {page === 'music' && <MusicPage {...props} />}
+      {page === 'projects' && <ProjectsPage {...props} />}
+      {page === 'forum' && <ForumPage {...props} />}
+      {page === 'events' && <EventsPage {...props} />}
+    </div>
+  )
+}
+
+function FavoriteButton({ id, favorites, toggleFavorite, setToast }: any) {
+  const active = favorites.has(id)
+  return <button className={active ? 'favorite active' : 'favorite'} onClick={() => { toggleFavorite(id); setToast(active ? 'Удалено из избранного' : 'Добавлено в избранное') }} aria-label={active ? 'Удалить из избранного' : 'Добавить в избранное'}>{active ? '♥' : '♡'}</button>
+}
+
+function NewsPage(props: any) {
+  return <div className="news-grid">{news.map((item, index) => <article className={index === 0 ? 'news-card featured' : 'news-card'} key={item.id}><div className={`card-visual visual-${index + 1}`}><span>{item.tag}</span></div><div className="card-body"><small>{item.date}</small><h2>{item.title}</h2><p>{item.text}</p><button className="text-button" onClick={() => props.setToast('Материал открыт в деморежиме')}>Читать статью <span>→</span></button></div><FavoriteButton id={item.id} {...props} /></article>)}</div>
+}
+
+function GalleryPage(props: any) {
+  const [filter, setFilter] = useState('Все работы')
+  return <><div className="filters">{['Все работы', 'Иллюстрации', '3D', 'Косплей'].map((item) => <button className={filter === item ? 'active' : ''} onClick={() => setFilter(item)} key={item}>{item}</button>)}</div><div className="gallery-grid">{gallery.map((item, index) => <article className={`gallery-card ${item.tone}`} key={item.id}><div className="gallery-art">{index === 0 && <img src={`${A}/e510c.png`} alt="" />}<span>M</span></div><div><span><b>{item.title}</b><small>Автор: {item.author}</small></span><FavoriteButton id={item.id} {...props} /></div></article>)}</div></>
+}
+
+function MusicPage(props: any) {
+  return <div className="music-layout"><div className="album"><div className="album-art"><img src={`${A}/e510c.png`} alt="" /></div><span>ПЛЕЙЛИСТ МЕСЯЦА</span><h2>Essential Miku</h2><p>Пять композиций для знакомства с разными эпохами виртуальной сцены.</p></div><div className="track-list">{tracks.map((track, index) => <div className={props.playing === track.id ? 'track playing' : 'track'} key={track.id}><button className="play" onClick={() => { props.setPlaying(props.playing === track.id ? null : track.id); props.setToast(props.playing === track.id ? 'Воспроизведение остановлено' : `Сейчас играет: ${track.title}`) }}>{props.playing === track.id ? 'Ⅱ' : '▶'}</button><span className="track-number">{String(index + 1).padStart(2, '0')}</span><span className="track-name"><b>{track.title}</b><small>{track.artist}</small></span><time>{track.duration}</time><FavoriteButton id={track.id} {...props} /></div>)}</div></div>
+}
+
+function ProjectsPage(props: any) {
+  return <div className="project-grid">{projects.map((project, index) => <article className={`project-card project-${index + 1}`} key={project.id}><span>{project.type}</span><div className="project-symbol">{String(index + 1).padStart(2, '0')}</div><h2>{project.title}</h2><p>{project.text}</p><div className="progress-label"><small>Готовность проекта</small><b>{project.progress}%</b></div><div className="progress"><i style={{ width: `${project.progress}%` }} /></div><button className="secondary" onClick={() => props.setToast('Заявка на участие отправлена')}>Присоединиться</button></article>)}</div>
+}
+
+function ForumPage({ topics, setTopics, setToast }: any) {
+  const [open, setOpen] = useState(false)
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const title = String(data.get('title') || '').trim()
+    if (title.length < 8) return setToast('Название должно содержать минимум 8 символов')
+    const next = [{ id: `local-${Date.now()}`, title, author: 'Вы', replies: 0, category: String(data.get('category')) }, ...topics]
+    setTopics(next); localStorage.setItem('miku-topics', JSON.stringify(next)); setOpen(false); setToast('Тема опубликована')
+  }
+  return <><div className="forum-toolbar"><div><b>{topics.length} активные темы</b><span>Присоединяйтесь к обсуждению</span></div><button className="primary" onClick={() => setOpen(!open)}>{open ? 'Отмена' : 'Создать тему'}</button></div>{open && <form className="topic-form" onSubmit={submit}><label>Название темы<input name="title" placeholder="О чём хотите поговорить?" required minLength={8} /></label><label>Раздел<select name="category"><option>Музыка</option><option>Концерты</option><option>Творчество</option><option>Общее</option></select></label><button className="primary" type="submit">Опубликовать</button></form>}<div className="topic-list">{topics.map((topic: any) => <button className="topic" key={topic.id} onClick={() => setToast('Тема открыта в деморежиме')}><span className="avatar">{topic.author.slice(0, 1).toUpperCase()}</span><span className="topic-main"><small>{topic.category}</small><b>{topic.title}</b><em>Автор: {topic.author}</em></span><span className="replies"><b>{topic.replies}</b><small>ответов</small></span><span className="arrow">→</span></button>)}</div></>
+}
+
+function EventsPage(props: any) {
+  return <div className="events-list">{events.map((event) => { const active = props.rsvp.has(event.id); return <article className="event-card" key={event.id}><div className="date-box"><b>{event.day}</b><span>{event.month}</span></div><div className="event-info"><small>{event.time}</small><h2>{event.title}</h2><p>{event.place}</p></div><button className={active ? 'secondary attending' : 'primary'} onClick={() => { props.toggleRsvp(event.id); props.setToast(active ? 'Участие отменено' : 'Событие добавлено в ваш список') }}>{active ? 'Вы участвуете' : 'Участвовать'}</button></article> })}</div>
+}
+
+function SearchModal({ close, navigate }: { close: () => void; navigate: (p: Page) => void }) {
+  const [query, setQuery] = useState('')
+  const results = useMemo(() => sections.filter((s) => `${s.title} ${s.text}`.toLowerCase().includes(query.toLowerCase())), [query])
+  return <div className="modal-backdrop" onMouseDown={close}><div className="modal search-modal" onMouseDown={(e) => e.stopPropagation()}><button className="modal-close" onClick={close}>×</button><span className="eyebrow">ПОИСК ПО САЙТУ</span><h2>Что вы хотите найти?</h2><label className="search-field"><img src={`${A}/3c717.svg`} alt="" /><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Новости, музыка, события..." /></label><div className="search-results">{(query ? results : sections.slice(0, 4)).map((item) => <button key={item.page} onClick={() => { navigate(item.page); close() }}><img src={`${A}/${item.icon}`} alt="" /><span><b>{item.title}</b><small>{item.text}</small></span><i>→</i></button>)}{query && results.length === 0 && <p>Ничего не найдено. Попробуйте изменить запрос.</p>}</div></div></div>
+}
+
+function ProfileModal({ close, joined, favorites, events }: any) {
+  return <div className="modal-backdrop" onMouseDown={close}><div className="modal profile-modal" onMouseDown={(e) => e.stopPropagation()}><button className="modal-close" onClick={close}>×</button><div className="profile-avatar">M</div><span className="eyebrow">ЛОКАЛЬНЫЙ ПРОФИЛЬ</span><h2>Гость сообщества</h2><p>Действия сохраняются только в этом браузере. Регистрация не требуется.</p><div className="profile-stats"><span><b>{favorites}</b><small>в избранном</small></span><span><b>{events}</b><small>события</small></span><span><b>{joined ? 'Да' : 'Нет'}</b><small>участник</small></span></div><button className="primary" onClick={close}>Продолжить просмотр</button></div></div>
+}
+
+function Footer({ navigate }: { navigate: (p: Page) => void }) {
+  return <footer><div className="content footer-grid"><div><button className="brand footer-brand" onClick={() => navigate('home')}><span className="brand-mark">M</span><span><b>HATSUNE MIKU</b><small>Фан-сообщество</small></span></button><p>Неофициальный некоммерческий фан-сайт, созданный с любовью к музыке и творчеству.</p></div><div><b>Разделы</b>{(['news', 'gallery', 'music', 'events'] as Page[]).map((p) => <button key={p} onClick={() => navigate(p)}>{pageMeta[p].label}</button>)}</div><div><b>Сообщество</b><button onClick={() => navigate('forum')}>Форум</button><button onClick={() => navigate('projects')}>Фан-проекты</button><a href="https://github.com/" target="_blank" rel="noreferrer">GitHub</a></div><div className="newsletter"><b>Следите за обновлениями</b><p>Демоверсия хранит настройки локально и не отправляет данные.</p><button onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Наверх ↑</button></div></div><div className="footer-bottom content"><span>© 2025 Miku Fan Community</span><span>Hatsune Miku is a trademark of Crypton Future Media, INC.</span></div></footer>
+}
+
+@import 'tailwindcss';
+
+@font-face { font-family: 'Inter:Regular'; src: url('https://static.figma.com/font/Inter_1') format('woff2'); font-style: normal; font-weight: 400; }
+@font-face { font-family: 'Inter:Medium'; src: url('https://static.figma.com/font/Inter_1') format('woff2'); font-style: normal; font-weight: 500; }
+@font-face { font-family: 'Inter:Semi Bold'; src: url('https://static.figma.com/font/Inter_1') format('woff2'); font-style: normal; font-weight: 600; }
+@font-face { font-family: 'Inter:Bold'; src: url('https://static.figma.com/font/Inter_1') format('woff2'); font-style: normal; font-weight: 700; }
+@font-face { font-family: 'Inter:Extra Bold'; src: url('https://static.figma.com/font/Inter_1') format('woff2'); font-style: normal; font-weight: 800; }
+
+:root { --bg:#fff4f5; --ink:#111; --muted:#5a5858; --purple:#8338ec; --coral:#ff4d6d; --line:#e9d5e1; }
+@layer base {
+  html { scroll-behavior:smooth; -webkit-font-smoothing:antialiased; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:'Inter:Regular',Inter,Arial,sans-serif; overflow-x:hidden; }
+  button,input,select { font:inherit; }
+  button,a { -webkit-tap-highlight-color:transparent; }
+  button { cursor:pointer; }
+}
+* { box-sizing:border-box; }
+.site-shell { min-height:100dvh; background:var(--bg); position:relative; isolation:isolate; overflow:hidden; }
+.site-shell>header,.site-shell>main,.site-shell>footer { position:relative;z-index:1; }
+.design-glows { position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden; }
+.design-glows img { position:absolute;max-width:none; }
+.glow-one { width:880px;height:880px;left:-300px;top:-300px; }
+.glow-two { width:680px;height:680px;left:calc(50% + 240px);top:520px; }
+.glow-three { width:560px;height:560px;right:-180px;top:-220px; }
+.content { width:min(1312px,calc(100% - 64px)); margin-inline:auto; }
+.header { height:96px; padding:24px max(32px,calc((100% - 1312px)/2)); display:flex; align-items:center; gap:40px; position:sticky; top:0; z-index:50; background:rgba(255,244,245,.9); border-bottom:1px solid white; box-shadow:0 8px 12px rgba(0,0,0,.03); backdrop-filter:blur(18px); }
+.brand { display:flex; align-items:center; gap:16px; border:0; background:none; padding:0; text-align:left; flex-shrink:0; }
+.brand-mark { width:44px;height:44px;border-radius:14px;display:grid;place-items:center;background:#8338ec;color:white;font-family:'Inter:Extra Bold';font-size:18px;box-shadow:0 8px 9px rgba(131,56,236,.2); }
+.brand b { display:block;font:800 24px/1 'Inter:Extra Bold'; }
+.brand small { display:block;color:var(--purple);font:600 12px/1.4 'Inter:Semi Bold';margin-top:4px; }
+.nav { margin-left:auto;display:flex;align-items:center;gap:32px; }
+.nav button { border:0;background:none;color:var(--muted);font:500 15px 'Inter:Medium';padding:10px 0;position:relative; }
+.nav button:after { content:"";position:absolute;left:0;right:100%;height:2px;bottom:0;background:var(--purple);transition:.2s; }
+.nav button:hover,.nav button.active { color:var(--ink); }
+.nav button.active { font-family:'Inter:Semi Bold';font-weight:600; }
+.nav button.active:after { right:0; }
+.header-actions { display:flex;gap:16px;align-items:center; }
+.icon-button { width:40px;height:40px;border:1px solid var(--line);background:white;border-radius:50%;display:grid;place-items:center;position:relative;transition:.2s; }
+.icon-button:hover { transform:translateY(-2px);border-color:var(--purple); }
+.icon-button img { width:18px;height:18px; }
+.icon-button i { position:absolute;width:7px;height:7px;background:var(--coral);border:2px solid white;border-radius:50%;right:3px;top:3px; }
+.icon-button em { position:absolute;right:-5px;top:-6px;background:var(--purple);color:white;border-radius:9px;min-width:18px;height:18px;font:700 10px/18px 'Inter:Bold';font-style:normal; }
+.mobile-menu { display:none; }
+.popover-wrap { position:relative; }
+.popover { position:absolute;right:0;top:52px;width:300px;background:white;border:1px solid var(--line);border-radius:20px;padding:20px;box-shadow:0 20px 50px rgba(73,32,83,.16); }
+.popover b { font:700 16px 'Inter:Bold'; }
+.popover p { margin:12px 0 0;padding:12px 0 0;border-top:1px solid #f2e4ea;font-size:13px;line-height:1.5;color:var(--muted); }
+.hero { min-height:648px;padding:40px 0;display:grid;grid-template-columns:560px 1fr;gap:48px;align-items:center; }
+.hero-copy { display:flex;flex-direction:column;align-items:flex-start;gap:24px; }
+.eyebrow-row { display:flex;align-items:center;gap:12px; }
+.eyebrow-row span,.eyebrow { display:inline-block;background:var(--purple);color:#fff;padding:8px 14px;border-radius:999px;font:700 12px 'Inter:Bold';letter-spacing:.01em; }
+.eyebrow-row b { color:var(--purple);font:600 14px 'Inter:Semi Bold'; }
+.hero h1 { margin:0;font:800 72px/.9 'Inter:Extra Bold';letter-spacing:-.045em; }
+.hero h1 span { display:block; }
+.hero-copy>p { color:var(--muted);font-size:18px;line-height:1.6;margin:0;max-width:550px; }
+.button-row,.stat-row { display:flex;gap:16px;flex-wrap:wrap; }
+.primary,.secondary { padding:16px 24px;border-radius:18px;font:700 16px 'Inter:Bold';transition:.2s; }
+.primary { border:1px solid var(--coral);background:var(--coral);color:white;box-shadow:0 10px 12px rgba(255,77,109,.2); }
+.primary:hover { transform:translateY(-2px);box-shadow:0 14px 20px rgba(255,77,109,.26); }
+.secondary { border:1px solid var(--line);background:white;color:var(--ink); }
+.secondary:hover { border-color:var(--purple);color:var(--purple); }
+.stat-row { gap:12px; }
+.stat-row span { display:flex;align-items:center;gap:8px;padding:10px 14px;border:1px solid var(--line);background:white;border-radius:999px;font:600 13px 'Inter:Semi Bold'; }
+.stat-row img { width:16px;height:16px; }
+.hero-art { height:560px;border-radius:32px;position:relative;overflow:hidden;background:linear-gradient(90deg,var(--bg),#f7d9f2);box-shadow:0 24px 48px rgba(131,56,236,.12); }
+.hero-art>img { width:560px;height:560px;object-fit:cover;display:block;margin:auto;border-radius:32px; }
+.hero-art>span { position:absolute;top:24px;left:24px;background:white;padding:8px 12px;border-radius:999px;font:700 12px 'Inter:Bold';box-shadow:0 5px 3px rgba(0,0,0,.05); }
+.features { padding:0 0 88px; }
+.section-heading { display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:24px; }
+.section-heading h2,.about h2 { margin:0;font:800 28px/1.2 'Inter:Extra Bold'; }
+.section-heading p { margin:6px 0 0;color:var(--muted);font-size:15px; }
+.section-heading>button { border:0;background:none;color:var(--purple);font:700 28px 'Inter:Bold'; }
+.section-grid { display:grid;grid-template-columns:repeat(6,1fr);gap:16px; }
+.section-card { text-align:left;background:white;border:1px solid var(--line);border-radius:24px;padding:20px;min-width:0;box-shadow:0 8px 10px rgba(0,0,0,.03);transition:.25s; }
+.section-card:hover { transform:translateY(-7px);box-shadow:0 18px 30px rgba(74,28,91,.1);border-color:#d2acee; }
+.section-card>span { height:48px;border-radius:16px;background:var(--bg);display:grid;place-items:center;margin-bottom:16px; }
+.section-card img { width:22px;height:22px; }
+.section-card b { display:block;font:700 18px 'Inter:Bold'; }
+.section-card p { color:var(--muted);font-size:13px;line-height:1.5;margin:6px 0 0; }
+.about { margin-bottom:90px;padding:52px;border-radius:32px;background:linear-gradient(120deg,#7a2ce2,#9d61ef);color:white;display:grid;grid-template-columns:.85fr 1.15fr;gap:80px;align-items:center;box-shadow:0 24px 50px rgba(131,56,236,.17); }
+.about .eyebrow { background:white;color:var(--purple); }
+.about h2 { font-size:36px;margin-top:18px; }
+.about>p { font-size:17px;line-height:1.7;margin:0;color:#f7ebff; }
+.inner { padding-top:72px;padding-bottom:110px;min-height:700px; }
+.page-hero { max-width:760px;margin-bottom:48px; }
+.page-hero h1 { margin:20px 0 12px;font:800 clamp(42px,6vw,68px)/1 'Inter:Extra Bold';letter-spacing:-.04em; }
+.page-hero p { font-size:18px;line-height:1.6;color:var(--muted);margin:0; }
+.news-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:20px; }
+.news-card { position:relative;background:white;border:1px solid var(--line);border-radius:26px;overflow:hidden;box-shadow:0 10px 30px rgba(60,20,70,.05); }
+.news-card.featured { grid-column:span 2; }
+.card-visual { height:210px;background:linear-gradient(135deg,#8338ec,#e2a5ec);padding:20px; }
+.featured .card-visual { height:310px;background-image:linear-gradient(90deg,rgba(43,4,67,.15),rgba(255,77,109,.1)),url('/assets/e510c.png');background-size:cover;background-position:center; }
+.visual-2 { background:radial-gradient(circle at 70% 30%,#ffbad0,transparent 22%),linear-gradient(135deg,#ff4d6d,#8338ec); }
+.visual-3 { background:radial-gradient(circle at 30% 60%,#7df1ee,transparent 20%),linear-gradient(135deg,#3d1b78,#bf73ef); }
+.visual-4 { background:radial-gradient(circle at 50%,#ffc7ef,transparent 25%),linear-gradient(135deg,#5d35c4,#ff8094); }
+.card-visual span,.project-card>span { display:inline-block;padding:7px 10px;border-radius:999px;background:white;color:var(--purple);font:700 11px 'Inter:Bold'; }
+.card-body { padding:24px; }
+.card-body small { color:var(--purple);font:600 12px 'Inter:Semi Bold'; }
+.card-body h2 { font:700 22px/1.25 'Inter:Bold';margin:10px 40px 10px 0; }
+.card-body p { color:var(--muted);font-size:14px;line-height:1.6; }
+.text-button { border:0;background:none;padding:8px 0;color:var(--purple);font:700 14px 'Inter:Bold'; }
+.favorite { width:38px;height:38px;border:1px solid var(--line);border-radius:50%;background:white;color:var(--coral);font-size:22px;display:grid;place-items:center;position:absolute;right:20px;top:20px;z-index:2; }
+.favorite.active { background:var(--coral);color:white;border-color:var(--coral); }
+.filters { display:flex;gap:10px;margin-bottom:26px;flex-wrap:wrap; }
+.filters button { border:1px solid var(--line);background:white;padding:11px 18px;border-radius:999px;font:600 13px 'Inter:Semi Bold'; }
+.filters button.active { background:var(--purple);border-color:var(--purple);color:white; }
+.gallery-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:20px; }
+.gallery-card { background:white;border:1px solid var(--line);padding:12px;border-radius:26px; }
+.gallery-art { height:300px;border-radius:19px;overflow:hidden;display:grid;place-items:center;background:linear-gradient(135deg,#6f28c9,#f29adf);position:relative; }
+.gallery-art img { width:100%;height:100%;object-fit:cover; }
+.gallery-art>span { font:800 92px 'Inter:Extra Bold';color:rgba(255,255,255,.65);text-shadow:0 10px 30px rgba(60,12,90,.2); }
+.gallery-card.coral .gallery-art { background:linear-gradient(145deg,#ff4d6d,#ffd2df); }
+.gallery-card.aqua .gallery-art { background:linear-gradient(145deg,#23c7c9,#d2fbf8); }
+.gallery-card.pink .gallery-art { background:linear-gradient(145deg,#dd62bd,#7624d2); }
+.gallery-card.blue .gallery-art { background:linear-gradient(145deg,#4776e6,#8e54e9); }
+.gallery-card.lilac .gallery-art { background:linear-gradient(145deg,#b595e7,#ffd1e0); }
+.gallery-card>div:last-child { padding:16px 8px 6px;display:flex;align-items:center;justify-content:space-between; }
+.gallery-card b,.gallery-card small { display:block; }
+.gallery-card b { font:700 17px 'Inter:Bold'; }
+.gallery-card small { color:var(--muted);font-size:12px;margin-top:5px; }
+.gallery-card .favorite { position:static; }
+.music-layout { display:grid;grid-template-columns:380px 1fr;gap:28px;align-items:start; }
+.album { background:linear-gradient(145deg,#7e2bdb,#c576da);border-radius:30px;padding:24px;color:white;position:sticky;top:120px; }
+.album-art { height:330px;border-radius:22px;overflow:hidden;margin-bottom:24px; }
+.album-art img { width:100%;height:100%;object-fit:cover; }
+.album>span { font:700 11px 'Inter:Bold';letter-spacing:.08em; }
+.album h2 { font:800 32px 'Inter:Extra Bold';margin:10px 0; }
+.album p { color:#f3e4ff;line-height:1.6;font-size:14px; }
+.track-list { background:white;border:1px solid var(--line);border-radius:28px;padding:12px 22px; }
+.track { display:flex;align-items:center;gap:18px;padding:18px 4px;border-bottom:1px solid #f1e4e9;position:relative; }
+.track:last-child { border:0; }
+.track.playing { color:var(--purple); }
+.play { width:42px;height:42px;border:0;border-radius:50%;background:var(--bg);color:var(--purple);font-size:13px; }
+.playing .play { background:var(--purple);color:white; }
+.track-number { color:#aaa;font-size:12px; }
+.track-name { flex:1; }
+.track-name b,.track-name small { display:block; }
+.track-name b { font:700 16px 'Inter:Bold'; }
+.track-name small { color:var(--muted);font-size:12px;margin-top:5px; }
+.track time { color:var(--muted);font-size:13px; }
+.track .favorite { position:static; }
+.project-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:20px; }
+.project-card { min-height:430px;border-radius:28px;padding:28px;background:linear-gradient(145deg,#7c33d8,#a969ed);color:white;display:flex;flex-direction:column;align-items:flex-start; }
+.project-2 { background:linear-gradient(145deg,#ff4d6d,#c846a0); }
+.project-3 { background:linear-gradient(145deg,#247f90,#7a42d5); }
+.project-symbol { margin:auto;font:800 80px 'Inter:Extra Bold';opacity:.35;align-self:center; }
+.project-card h2 { font:700 24px/1.2 'Inter:Bold';margin:0 0 10px; }
+.project-card p { margin:0 0 22px;color:#f7eaff;line-height:1.5;font-size:14px; }
+.progress-label { width:100%;display:flex;justify-content:space-between;align-items:center;font-size:12px; }
+.progress { height:6px;width:100%;background:rgba(255,255,255,.25);border-radius:9px;margin:9px 0 20px;overflow:hidden; }
+.progress i { display:block;height:100%;background:white;border-radius:9px; }
+.project-card .secondary { width:100%; }
+.forum-toolbar { display:flex;justify-content:space-between;align-items:center;background:white;border:1px solid var(--line);border-radius:24px;padding:20px 24px;margin-bottom:18px; }
+.forum-toolbar b,.forum-toolbar span { display:block; }
+.forum-toolbar span { color:var(--muted);font-size:13px;margin-top:5px; }
+.topic-form { display:grid;grid-template-columns:1fr 230px auto;gap:16px;background:#f1dcfa;border-radius:24px;padding:20px;margin-bottom:18px;align-items:end; }
+.topic-form label { font:600 12px 'Inter:Semi Bold'; }
+.topic-form input,.topic-form select { display:block;width:100%;margin-top:8px;height:50px;border:1px solid var(--line);border-radius:14px;padding:0 15px;background:white;outline:none; }
+.topic-form input:focus,.topic-form select:focus { border-color:var(--purple);box-shadow:0 0 0 3px rgba(131,56,236,.1); }
+.topic-list { background:white;border:1px solid var(--line);border-radius:28px;overflow:hidden; }
+.topic { width:100%;display:flex;align-items:center;gap:18px;text-align:left;padding:22px 26px;border:0;border-bottom:1px solid #f0e1e8;background:white;transition:.2s; }
+.topic:last-child { border:0; }
+.topic:hover { background:#fff9fb; }
+.avatar { width:48px;height:48px;border-radius:16px;display:grid;place-items:center;background:#efe1fc;color:var(--purple);font:700 18px 'Inter:Bold'; }
+.topic-main { flex:1; }
+.topic-main>* { display:block; }
+.topic-main small { color:var(--purple);font:700 10px 'Inter:Bold';text-transform:uppercase; }
+.topic-main b { font:700 16px 'Inter:Bold';margin:5px 0; }
+.topic-main em { font-style:normal;color:var(--muted);font-size:12px; }
+.replies { text-align:center; }
+.replies>* { display:block; }
+.replies b { font:700 17px 'Inter:Bold'; }
+.replies small { color:var(--muted);font-size:10px; }
+.arrow { color:var(--purple);font-size:20px; }
+.events-list { display:grid;gap:16px; }
+.event-card { display:flex;align-items:center;gap:24px;background:white;border:1px solid var(--line);border-radius:26px;padding:20px 24px;transition:.2s; }
+.event-card:hover { transform:translateX(5px);box-shadow:0 12px 30px rgba(61,22,72,.07); }
+.date-box { width:76px;height:76px;border-radius:20px;background:#efe0fc;color:var(--purple);display:grid;place-content:center;text-align:center;flex-shrink:0; }
+.date-box b { font:800 28px/1 'Inter:Extra Bold'; }
+.date-box span { font:700 10px 'Inter:Bold';margin-top:5px; }
+.event-info { flex:1; }
+.event-info small { color:var(--purple);font:600 12px 'Inter:Semi Bold'; }
+.event-info h2 { margin:6px 0;font:700 20px 'Inter:Bold'; }
+.event-info p { margin:0;color:var(--muted);font-size:13px; }
+.attending { color:var(--purple);border-color:#c99cf1; }
+footer { background:#17131a;color:white;padding:64px 0 24px; }
+.footer-grid { display:grid;grid-template-columns:2fr 1fr 1fr 1.4fr;gap:60px; }
+.footer-brand { color:white; }
+.footer-grid>div>p { color:#a8a1aa;line-height:1.6;font-size:13px;max-width:360px; }
+.footer-grid>div>b { display:block;font:700 14px 'Inter:Bold';margin-bottom:18px; }
+.footer-grid>div>button:not(.brand),.footer-grid a { display:block;border:0;background:none;color:#aaa;text-decoration:none;padding:0;margin:0 0 12px;font-size:13px; }
+.footer-grid>div>button:hover,.footer-grid a:hover { color:white; }
+.newsletter button { border:1px solid #4b424e!important;border-radius:12px!important;padding:11px 16px!important;color:white!important;margin-top:16px!important; }
+.footer-bottom { border-top:1px solid #312b34;margin-top:50px;padding-top:22px;color:#777;font-size:11px;display:flex;justify-content:space-between; }
+.modal-backdrop { position:fixed;inset:0;background:rgba(23,13,26,.48);backdrop-filter:blur(7px);display:grid;place-items:center;padding:20px;z-index:100; }
+.modal { width:min(600px,100%);max-height:90vh;overflow:auto;background:white;border-radius:30px;padding:36px;position:relative;box-shadow:0 30px 80px rgba(29,9,35,.26); }
+.modal-close { position:absolute;right:20px;top:18px;width:38px;height:38px;border:1px solid var(--line);background:white;border-radius:50%;font-size:25px;line-height:1; }
+.modal h2 { font:800 30px 'Inter:Extra Bold';margin:18px 0 22px; }
+.search-field { height:58px;border:1px solid var(--line);border-radius:17px;display:flex;align-items:center;gap:12px;padding:0 17px; }
+.search-field:focus-within { border-color:var(--purple);box-shadow:0 0 0 4px rgba(131,56,236,.08); }
+.search-field img { width:20px; }
+.search-field input { border:0;outline:0;width:100%; }
+.search-results { margin-top:18px;display:grid;gap:8px; }
+.search-results button { display:flex;align-items:center;gap:14px;border:0;background:#fff8fa;border-radius:16px;padding:14px;text-align:left; }
+.search-results button:hover { background:#f4e9fc; }
+.search-results img { width:22px;height:22px; }
+.search-results span { flex:1; }
+.search-results b,.search-results small { display:block; }
+.search-results small { color:var(--muted);font-size:11px;margin-top:4px; }
+.search-results i { color:var(--purple);font-style:normal; }
+.profile-modal { text-align:center;max-width:520px; }
+.profile-avatar { margin:0 auto 20px;width:82px;height:82px;border-radius:26px;background:var(--purple);display:grid;place-items:center;color:white;font:800 32px 'Inter:Extra Bold';box-shadow:0 15px 30px rgba(131,56,236,.24); }
+.profile-modal h2 { margin-bottom:8px; }
+.profile-modal>p { color:var(--muted);line-height:1.6;font-size:14px; }
+.profile-stats { display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:24px 0; }
+.profile-stats span { background:var(--bg);border-radius:16px;padding:15px 8px; }
+.profile-stats b,.profile-stats small { display:block; }
+.profile-stats b { font:700 20px 'Inter:Bold'; }
+.profile-stats small { color:var(--muted);font-size:10px;margin-top:4px; }
+.toast { position:fixed;right:24px;bottom:24px;background:#17131a;color:white;padding:16px 20px;border-radius:15px;font:600 13px 'Inter:Semi Bold';z-index:200;box-shadow:0 15px 40px rgba(0,0,0,.25);animation:toast-in .25s ease-out; }
+@keyframes toast-in { from { opacity:0;transform:translateY(12px); } }
+
+@media (max-width:1100px) {
+  .header { gap:20px; }
+  .nav { gap:18px; }
+  .nav button:nth-child(4),.nav button:nth-child(5) { display:none; }
+  .hero { grid-template-columns:1fr 1fr; }
+  .hero h1 { font-size:60px; }
+  .section-grid { grid-template-columns:repeat(3,1fr); }
+  .project-grid { grid-template-columns:1fr 1fr; }
+}
+@media (max-width:760px) {
+  .content { width:min(100% - 32px,600px); }
+  .header { height:76px;padding:16px;justify-content:space-between; }
+  .brand { gap:10px; }
+  .brand-mark { width:38px;height:38px;border-radius:12px; }
+  .brand b { font-size:17px; }
+  .brand small { font-size:10px; }
+  .mobile-menu { display:flex;width:38px;height:38px;border:0;background:transparent;flex-direction:column;justify-content:center;gap:5px;padding:8px;order:2; }
+  .mobile-menu span { width:100%;height:2px;background:var(--ink);border-radius:4px; }
+  .nav { display:none;position:absolute;left:16px;right:16px;top:70px;background:white;border:1px solid var(--line);border-radius:22px;padding:12px;box-shadow:0 20px 50px rgba(50,20,60,.15); }
+  .nav.open { display:grid; }
+  .nav button,.nav button:nth-child(4),.nav button:nth-child(5) { display:block;text-align:left;padding:12px; }
+  .nav button:after { display:none; }
+  .header-actions { margin-left:auto;gap:8px; }
+  .header-actions .popover-wrap { display:none; }
+  .icon-button { width:36px;height:36px; }
+  .hero { padding:36px 0 56px;grid-template-columns:1fr;gap:34px; }
+  .hero-copy { gap:20px; }
+  .eyebrow-row b { display:none; }
+  .hero h1 { font-size:53px; }
+  .hero-copy>p { font-size:16px; }
+  .button-row { width:100%; }
+  .button-row button { flex:1;padding:14px 12px;font-size:13px; }
+  .hero-art { height:auto;aspect-ratio:1;border-radius:26px;order:-1; }
+  .hero-art>img { width:100%;height:100%;border-radius:26px; }
+  .hero-art>span { top:14px;left:14px;font-size:9px; }
+  .section-heading { align-items:flex-start; }
+  .section-heading>button { font-size:14px;margin-top:8px; }
+  .section-grid { grid-template-columns:1fr 1fr;gap:10px; }
+  .section-card { padding:14px;border-radius:20px; }
+  .section-card b { font-size:15px; }
+  .section-card p { font-size:11px; }
+  .about { padding:30px;grid-template-columns:1fr;gap:24px;margin-bottom:55px; }
+  .about h2 { font-size:28px; }
+  .inner { padding-top:44px;padding-bottom:70px; }
+  .page-hero { margin-bottom:32px; }
+  .page-hero h1 { font-size:43px; }
+  .page-hero p { font-size:15px; }
+  .news-grid,.gallery-grid,.project-grid { grid-template-columns:1fr; }
+  .news-card.featured { grid-column:auto; }
+  .featured .card-visual { height:240px; }
+  .gallery-grid { grid-template-columns:1fr 1fr;gap:10px; }
+  .gallery-art { height:190px; }
+  .gallery-card { padding:8px;border-radius:20px; }
+  .music-layout { grid-template-columns:1fr; }
+  .album { position:static; }
+  .album-art { height:auto;aspect-ratio:1; }
+  .track-list { padding:8px 12px; }
+  .track { gap:10px; }
+  .track-number { display:none; }
+  .track time { display:none; }
+  .topic-form { grid-template-columns:1fr; }
+  .topic { padding:17px 14px;gap:12px; }
+  .avatar { width:40px;height:40px;border-radius:13px; }
+  .replies { display:none; }
+  .event-card { align-items:flex-start;flex-wrap:wrap;padding:18px; }
+  .event-info { width:calc(100% - 100px); }
+  .event-card>button { width:100%; }
+  .footer-grid { grid-template-columns:1fr 1fr;gap:38px 24px; }
+  .footer-grid>div:first-child,.newsletter { grid-column:span 2; }
+  .footer-bottom { display:grid;gap:8px; }
+  .modal { padding:30px 20px 22px; }
+  .toast { left:16px;right:16px;bottom:16px;text-align:center; }
+  .glow-one { left:-500px; }
+  .glow-two { left:30%; }
+}
+
+import React from 'react'
+import ReactDOM from 'react-dom/client'
+import App from './App'
+import './index.css'
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+)
+
+/// <reference types="vite/client" />
+
+<defs>
+<clipPath id="clip0_0_11">
+<rect width="16" height="16" fill="white"/>
+</clipPath>
+</defs>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="newspaper" clip-path="url(#clip0_0_9)">
+<path id="Vector" d="M13.7502 16.5004H9.16652M16.5004 12.8335H9.16652M3.66608 20.1674H18.3339C18.8202 20.1674 19.2865 19.9742 19.6304 19.6304C19.9742 19.2865 20.1674 18.8202 20.1674 18.3339V3.66608C20.1674 3.17981 19.9742 2.71346 19.6304 2.36961C19.2865 2.02577 18.8202 1.8326 18.3339 1.8326H7.33304C6.84677 1.8326 6.38042 2.02577 6.03657 2.36961C5.69273 2.71346 5.49956 3.17981 5.49956 3.66608V8.24978M3.66608 20.1674C4.15235 20.1674 4.6187 19.9742 4.96255 19.6304C5.30639 19.2865 5.49956 18.8202 5.49956 18.3339V8.24978M3.66608 20.1674C3.17981 20.1674 2.71346 19.9742 2.36961 19.6304C2.02577 19.2865 1.8326 18.8202 1.8326 18.3339V10.0833C1.8326 9.59699 2.02577 9.13064 2.36961 8.78679C2.71346 8.44295 3.17981 8.24978 3.66608 8.24978H5.49956M10.0833 5.49956H15.5837C16.09 5.49956 16.5004 5.91 16.5004 6.4163V8.24978C16.5004 8.75608 16.09 9.16652 15.5837 9.16652H10.0833C9.57696 9.16652 9.16652 8.75608 9.16652 8.24978V6.4163C9.16652 5.91 9.57696 5.49956 10.0833 5.49956Z" stroke-width="2" stroke-linecap="round" stroke="#8338EC"/>
+</g>
+<defs>
+<clipPath id="clip0_0_9">
+<rect width="22" height="22" fill="white"/>
+</clipPath>
+</defs>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="560" height="560" viewBox="0 0 560 560" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="bg-glow-3" opacity="0.08" filter="url(#filter0_f_0_8)">
+<circle cx="280" cy="280" r="140" fill="#FFB703"/>
+</g>
+<defs>
+<filter id="filter0_f_0_8" x="0" y="0" width="560" height="560" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="70" result="effect1_foregroundBlur_0_8"/>
+</filter>
+</defs>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="880" height="880" viewBox="0 0 880 880" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="bg-glow-1" opacity="0.12" filter="url(#filter0_f_0_21)">
+<circle cx="440" cy="440" r="260" fill="#8338EC"/>
+</g>
+<defs>
+<filter id="filter0_f_0_21" x="0" y="0" width="880" height="880" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="90" result="effect1_foregroundBlur_0_21"/>
+</filter>
+</defs>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="calendar">
+<path id="Vector" d="M7.33333 1.8326V5.49956M14.6667 1.8326V5.49956M2.75 9.16652H19.25M4.58333 3.66608H17.4167C18.4292 3.66608 19.25 4.48696 19.25 5.49956V18.3339C19.25 19.3465 18.4292 20.1674 17.4167 20.1674H4.58333C3.57081 20.1674 2.75 19.3465 2.75 18.3339V5.49956C2.75 4.48696 3.57081 3.66608 4.58333 3.66608Z" stroke-width="2" stroke-linecap="round" stroke="#FFB703"/>
+</g>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="layers" clip-path="url(#clip0_0_6)">
+<path id="Vector" d="M1.8326 10.9998C1.83217 11.1751 1.88203 11.3469 1.97627 11.4948C2.07051 11.6426 2.20518 11.7603 2.36431 11.834L10.2482 15.4184C10.4858 15.526 10.7437 15.5816 11.0045 15.5816C11.2653 15.5816 11.5232 15.526 11.7608 15.4184L19.6263 11.8432C19.7886 11.7702 19.9262 11.6516 20.0222 11.5019C20.1182 11.3521 20.1686 11.1777 20.1672 10.9998M1.8326 15.5834C1.83217 15.7587 1.88203 15.9305 1.97627 16.0783C2.07051 16.2262 2.20518 16.3439 2.36431 16.4176L10.2482 20.0019C10.4858 20.1095 10.7437 20.1652 11.0045 20.1652C11.2653 20.1652 11.5232 20.1095 11.7608 20.0019L19.6263 16.4267C19.7886 16.3538 19.9262 16.2352 20.0222 16.0855C20.1182 15.9357 20.1686 15.7613 20.1672 15.5834M11.7612 1.99794C11.5223 1.88898 11.2629 1.8326 11.0003 1.8326C10.7378 1.8326 10.4783 1.88898 10.2394 1.99794L2.38305 5.57314C2.22038 5.64486 2.08207 5.76235 1.98497 5.91127C1.88788 6.0602 1.83618 6.23415 1.83618 6.41193C1.83618 6.58972 1.88788 6.76366 1.98497 6.91259C2.08207 7.06152 2.22038 7.179 2.38305 7.25073L10.2486 10.8351C10.4875 10.944 10.7469 11.0004 11.0095 11.0004C11.272 11.0004 11.5315 10.944 11.7704 10.8351L19.6359 7.2599C19.7986 7.18817 19.9369 7.07069 20.034 6.92176C20.1311 6.77283 20.1828 6.59888 20.1828 6.4211C20.1828 6.24332 20.1311 6.06937 20.034 5.92044C19.9369 5.77151 19.7986 5.65403 19.6359 5.5823L11.7612 1.99794Z" stroke-width="2" stroke-linecap="round" stroke="#8338EC"/>
+</g>
+<defs>
+<clipPath id="clip0_0_6">
+<rect width="22" height="22" fill="white"/>
+</clipPath>
+</defs>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="message-circle" clip-path="url(#clip0_0_4)">
+<path id="Vector" d="M2.74172 14.9801C2.87652 15.3201 2.90653 15.6927 2.8279 16.0499L1.85157 19.066C1.82011 19.2189 1.82824 19.3774 1.8752 19.5263C1.92215 19.6752 2.00637 19.8097 2.11987 19.917C2.23336 20.0242 2.37238 20.1007 2.52372 20.1392C2.67507 20.1776 2.83373 20.1768 2.98466 20.1367L6.11349 19.2218C6.45059 19.155 6.79969 19.1842 7.12098 19.3062C9.07858 20.2204 11.2961 20.4138 13.3824 19.8523C15.4687 19.2908 17.2897 18.0105 18.524 16.2373C19.7583 14.4641 20.3267 12.3119 20.1289 10.1604C19.931 8.00898 18.9796 5.99655 17.4426 4.47819C15.9056 2.95983 13.8817 2.03312 11.7279 1.86156C9.57423 1.69 7.42913 2.28462 5.67111 3.5405C3.91308 4.79639 2.65512 6.63283 2.11916 8.72582C1.5832 10.8188 1.80369 13.0338 2.74172 14.9801Z" stroke-width="2" stroke-linecap="round" stroke="#FF4D6D"/>
+</g>
+<defs>
+<clipPath id="clip0_0_4">
+<rect width="22" height="22" fill="white"/>
+</clipPath>
+</defs>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="users">
+<path id="Vector" d="M10.6669 14V12.6667C10.6669 11.9594 10.3859 11.2811 9.88577 10.781C9.38563 10.281 8.7073 10 8 10H3.99968C3.29238 10 2.61405 10.281 2.11391 10.781C1.61377 11.2811 1.3328 11.9594 1.3328 12.6667V14M10.6669 2.08529C11.2388 2.23353 11.7452 2.56746 12.1068 3.03466C12.4683 3.50186 12.6645 4.07588 12.6645 4.66662C12.6645 5.25736 12.4683 5.83138 12.1068 6.29858C11.7452 6.76578 11.2388 7.09971 10.6669 7.24795M14.6672 13.9999V12.6666C14.6668 12.0757 14.4701 11.5018 14.1081 11.0348C13.746 10.5678 13.2392 10.2343 12.667 10.0866M8.66672 4.66667C8.66672 6.13943 7.47272 7.33333 5.99984 7.33333C4.52696 7.33333 3.33296 6.13943 3.33296 4.66667C3.33296 3.19391 4.52696 2 5.99984 2C7.47272 2 8.66672 3.19391 8.66672 4.66667Z" stroke-width="2" stroke-linecap="round" stroke="#8338EC"/>
+</g>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="680" height="680" viewBox="0 0 680 680" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="bg-glow-2" opacity="0.1" filter="url(#filter0_f_0_26)">
+<circle cx="340" cy="340" r="180" fill="#FF4D6D"/>
+</g>
+<defs>
+<filter id="filter0_f_0_26" x="0" y="0" width="680" height="680" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="80" result="effect1_foregroundBlur_0_26"/>
+</filter>
+</defs>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="user">
+<path id="Vector" d="M14.2506 15.75V14.25C14.2506 13.4544 13.9345 12.6913 13.3718 12.1287C12.8091 11.5661 12.046 11.25 11.2503 11.25H6.74974C5.954 11.25 5.19085 11.5661 4.62818 12.1287C4.06551 12.6913 3.7494 13.4544 3.7494 14.25V15.75M12.0003 5.25C12.0003 6.90685 10.657 8.25 9 8.25C7.34296 8.25 5.99966 6.90685 5.99966 5.25C5.99966 3.59315 7.34296 2.25 9 2.25C10.657 2.25 12.0003 3.59315 12.0003 5.25Z" stroke-width="2" stroke-linecap="round" stroke="#111111"/>
+</g>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="bell">
+<path id="Vector" d="M7.70006 15.7506C7.83172 15.9786 8.02108 16.168 8.24911 16.2996C8.47713 16.4313 8.73579 16.5006 8.99909 16.5006C9.26239 16.5006 9.52105 16.4313 9.74907 16.2996C9.9771 16.168 10.1665 15.9786 10.2981 15.7506M2.44596 11.4947C2.34798 11.6021 2.28332 11.7357 2.25984 11.8792C2.23637 12.0226 2.25509 12.1698 2.31373 12.3029C2.37237 12.4359 2.46841 12.549 2.59015 12.6284C2.71189 12.7079 2.8541 12.7502 2.99947 12.7503H14.9997C15.1451 12.7504 15.2873 12.7082 15.4091 12.6289C15.5309 12.5496 15.6271 12.4366 15.6859 12.3037C15.7447 12.1708 15.7636 12.0236 15.7403 11.8801C15.717 11.7366 15.6525 11.603 15.5547 11.4955C14.5572 10.4672 13.4997 9.37431 13.4997 5.99978C13.4997 4.8062 13.0256 3.66152 12.1816 2.81753C11.3377 1.97355 10.1931 1.4994 8.99959 1.4994C7.80609 1.4994 6.66148 1.97355 5.81755 2.81753C4.97361 3.66152 4.4995 4.8062 4.4995 5.99978C4.4995 9.37431 3.44123 10.4672 2.44596 11.4947Z" stroke-width="2" stroke-linecap="round" stroke="#111111"/>
+</g>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="image">
+<path id="Vector" d="M19.25 13.7497L16.4212 10.9209C16.0774 10.5772 15.6111 10.3841 15.125 10.3841C14.6389 10.3841 14.1726 10.5772 13.8288 10.9209L5.5 19.2497M4.58333 2.75H17.4167C18.4292 2.75 19.25 3.57081 19.25 4.58333V17.4167C19.25 18.4292 18.4292 19.25 17.4167 19.25H4.58333C3.57081 19.25 2.75 18.4292 2.75 17.4167V4.58333C2.75 3.57081 3.57081 2.75 4.58333 2.75ZM10.0833 8.25C10.0833 9.26252 9.26252 10.0833 8.25 10.0833C7.23748 10.0833 6.41667 9.26252 6.41667 8.25C6.41667 7.23748 7.23748 6.41667 8.25 6.41667C9.26252 6.41667 10.0833 7.23748 10.0833 8.25Z" stroke-width="2" stroke-linecap="round" stroke="#FF4D6D"/>
+</g>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="search">
+<path id="Vector" d="M15.7501 15.7501L12.4951 12.4951M14.25 8.25C14.25 11.5637 11.5637 14.25 8.25 14.25C4.93629 14.25 2.25 11.5637 2.25 8.25C2.25 4.93629 4.93629 2.25 8.25 2.25C11.5637 2.25 14.25 4.93629 14.25 8.25Z" stroke-width="2" stroke-linecap="round" stroke="#111111"/>
+</g>
+</svg>
+
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="music">
+<path id="Vector" d="M8.25 16.5V4.58333L19.25 2.75V14.6667M8.25 16.5C8.25 18.0188 7.01878 19.25 5.5 19.25C3.98122 19.25 2.75 18.0188 2.75 16.5C2.75 14.9812 3.98122 13.75 5.5 13.75C7.01878 13.75 8.25 14.9812 8.25 16.5ZM19.25 14.6667C19.25 16.1854 18.0188 17.4167 16.5 17.4167C14.9812 17.4167 13.75 16.1854 13.75 14.6667C13.75 13.1479 14.9812 11.9167 16.5 11.9167C18.0188 11.9167 19.25 13.1479 19.25 14.6667Z" stroke-width="2" stroke-linecap="round" stroke="#FFB703"/>
+</g>
+</svg>
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build website
+        run: pnpm build
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Upload build
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
